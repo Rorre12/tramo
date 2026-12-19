@@ -16,10 +16,11 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 
 - Placing a kilometre written in a notice ("km 86+400") on highway 195, using INEGI's kilometre posts. If posts are missing nearby, the point is flagged as approximate; outside the known posts, it returns no point.
 - Reading the two official sources that can be read automatically: Civil Protection Chiapas bulletins, with the sentences that mention roads, and the daily forecast by municipality from the national weather service (SMN). Try it with `python -m tramo.sources`. If a page changes, it reports it instead of returning nothing.
+- Sending a message through the Telegram bot: `python -m tramo.telegram` answers the last person who wrote to it. Needs a token in `.env`.
 
 A limit we found: none of the 15 latest bulletins gives a kilometre. Urgent closures are announced on social media, which we do not scrape, so a person will enter those with a link to the official post.
 
-Not built yet: the map, the notice API, the editor panel and the Telegram bot. Only one of the four planned routes has data.
+Not built yet: the map, the notice API, the editor panel and the route subscriptions in Telegram. Only one of the four planned routes has data.
 
 ## Run the tests
 
