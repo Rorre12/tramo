@@ -38,12 +38,11 @@ def in_bbox(db, table, columns, bbox):
         "WHERE i.maxx > ? AND i.maxy > ? AND i.minx < ? AND i.miny < ?", bbox)
 
 
-def shortest_path(graph, start, end):
-    best, queue, came = {start: 0}, [(0, start)], {}
+def travel(graph, start):
+    """Cheapest way from one junction to all the others."""
+    best, came, queue = {start: 0}, {}, [(0, start)]
     while queue:
         cost, node = heapq.heappop(queue)
-        if node == end:
-            break
         if cost > best[node]:
             continue
         for other, weight, line in graph[node]:
@@ -51,9 +50,18 @@ def shortest_path(graph, start, end):
                 best[other] = cost + weight
                 came[other] = (node, line)
                 heapq.heappush(queue, (cost + weight, other))
-    if end not in came:
-        raise SystemExit("The road is not connected inside this bounding box.")
-    lines, node = [], end
+    return best, came
+
+
+def end_to_end(graph, junctions):
+    """Segments between the two junctions of the road farthest apart by road."""
+    def farthest(start):
+        best, came = travel(graph, start)
+        return max((j for j in junctions if j in best), key=best.get), came
+
+    start, _ = farthest(junctions[0])
+    node, came = farthest(start)
+    lines = []
     while node != start:
         node, line = came[node]
         lines.append(line)
@@ -82,32 +90,33 @@ def main():
     cli.add_argument("code")
     cli.add_argument("--bbox", nargs=4, type=float, required=True)
     cli.add_argument("--name", required=True)
+    cli.add_argument("--same-name", action="store_true",
+                     help="use only segments called exactly --name: the toll and the "
+                          "free road to San Cristóbal are both highway 190")
     cli.add_argument("--alias", action="append", default=[])
     cli.add_argument("-o", "--output", required=True)
     args = cli.parse_args()
 
     db = sqlite3.connect(f"file:{args.gpkg}?mode=ro", uri=True)
-    graph, own = defaultdict(list), []
-    for blob, code, start, end in in_bbox(
-            db, "red_vial", "t.geom, t.CODIGO, t.UNION_INI, t.UNION_FIN", args.bbox):
+    graph, own, junctions = defaultdict(list), [], []
+    for blob, code, name, start, end in in_bbox(
+            db, "red_vial", "t.geom, t.CODIGO, t.NOMBRE, t.UNION_INI, t.UNION_FIN", args.bbox):
+        ours = code == args.code and (name == args.name or not args.same_name)
         line = transform(to_m, as_line(geometry(blob)))
-        weight = line.length * (1 if code == args.code else OTHER_ROAD_PENALTY)
+        weight = line.length * (1 if ours else OTHER_ROAD_PENALTY)
         graph[start].append((end, weight, line))
         graph[end].append((start, weight, line.reverse()))
-        if code == args.code:
-            own.append((line, start))
+        if ours:
+            own.append(line)
+            junctions += [start, end]
 
     near = []
     for blob, km in in_bbox(db, "poste_de_referencia", "t.geom, t.KM", args.bbox):
         point = transform(to_m, geometry(blob))
-        distance, node = min((line.distance(point), node) for line, node in own)
-        if distance <= MAX_POST_DISTANCE_M:
-            near.append((int(km), point, node))
+        if min(line.distance(point) for line in own) <= MAX_POST_DISTANCE_M:
+            near.append((int(km), point))
 
-    # Posts of crossing roads also match, so the ends are the two posts farthest
-    # apart on the map, not the lowest and highest numbers.
-    first, last = max(itertools.combinations(near, 2), key=lambda p: p[0][1].distance(p[1][1]))
-    path = shortest_path(graph, first[2], last[2])
+    path = end_to_end(graph, junctions)
     coords = list(path[0].coords)
     for line in path[1:]:
         coords.extend(line.coords[1:])
@@ -115,7 +124,7 @@ def main():
     # Kilometres must grow along the road: try both directions, keep the better.
     def read(coords):
         road = LineString(coords)
-        found = sorted((round(road.project(p), 1), km) for km, p, _ in near
+        found = sorted((round(road.project(p), 1), km) for km, p in near
                        if road.distance(p) <= MAX_POST_DISTANCE_M)
         return longest_increasing(found), found, road, coords
 

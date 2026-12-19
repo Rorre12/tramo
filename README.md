@@ -14,13 +14,13 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 
 ## What works today
 
-- Placing a kilometre written in a notice ("km 86+400") on highway 195, using INEGI's kilometre posts. If posts are missing nearby, the point is flagged as approximate; outside the known posts, it returns no point.
+- Placing a kilometre written in a notice ("km 86+400") on highway 195 and on the Tuxtla - San Cristóbal toll road, using INEGI's kilometre posts. If posts are missing nearby, the point is flagged as approximate; outside the known posts, it returns no point.
 - Reading the two official sources that can be read automatically: Civil Protection Chiapas bulletins, with the sentences that mention roads, and the daily forecast by municipality from the national weather service (SMN). Try it with `python -m tramo.sources`. If a page changes, it reports it instead of returning nothing.
 - Sending a message through the Telegram bot: `python -m tramo.telegram` answers the last person who wrote to it. Needs a token in `.env`.
 
 A limit we found: none of the 15 latest bulletins gives a kilometre. Urgent closures are announced on social media, which we do not scrape, so a person will enter those with a link to the official post.
 
-Not built yet: the map, the notice API, the editor panel and the route subscriptions in Telegram. Only one of the four planned routes has data.
+Not built yet: the map, the notice API, the editor panel and the route subscriptions in Telegram. Two of the four planned routes have road data.
 
 ## Run the tests
 
@@ -30,7 +30,7 @@ Nothing to install (tested with Python 3.14):
 python -m unittest -v
 ```
 
-To rebuild `data/mex-195.json`, download the [Red Nacional de Caminos 2026](https://www.inegi.org.mx/programas/rnc/) (GeoPackage), run `pip install -r requirements-data.txt` and see the usage at the top of `scripts/extract_road.py`.
+To rebuild the files in `data/`, download the [Red Nacional de Caminos 2026](https://www.inegi.org.mx/programas/rnc/) (GeoPackage), run `pip install -r requirements-data.txt` and see the usage at the top of `scripts/extract_road.py`.
 
 ## Data and licence
 

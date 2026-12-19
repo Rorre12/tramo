@@ -3,7 +3,9 @@ from pathlib import Path
 
 from tramo.kilometre import Road, find_kms, metres_between
 
-ROAD = Road.load(Path(__file__).parent.parent / "data" / "mex-195.json")
+DATA = Path(__file__).parent.parent / "data"
+ROAD = Road.load(DATA / "mex-195.json")
+TOLL_ROAD = Road.load(DATA / "mex-190-cuota.json")
 
 
 def point(km):
@@ -56,7 +58,21 @@ class Limits(unittest.TestCase):
         self.assertIsNone(ROAD.locate(900))
 
     def test_last_post(self):
-        self.assertEqual(ROAD.locate(253)["between_posts"][1], 253)
+        self.assertEqual(ROAD.locate(254)["between_posts"], [253, 254])
+
+
+class TollRoad(unittest.TestCase):
+    """Tuxtla - San Cristóbal, the toll road. The free one is also highway 190."""
+
+    def test_it_covers_the_whole_toll_road(self):
+        kms = [post["km"] for post in TOLL_ROAD.posts]
+        self.assertEqual((kms[0], kms[-1]), (2, 44))
+
+    def test_post_25_is_missing_so_its_place_is_approximate(self):
+        self.assertTrue(TOLL_ROAD.locate(25)["approximate"])
+
+    def test_the_free_road_kilometres_are_not_on_it(self):
+        self.assertIsNone(TOLL_ROAD.locate(60))
 
 
 if __name__ == "__main__":
