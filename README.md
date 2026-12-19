@@ -15,8 +15,11 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 ## What works today
 
 - Placing a kilometre written in a notice ("km 86+400") on highway 195, using INEGI's kilometre posts. If posts are missing nearby, the point is flagged as approximate; outside the known posts, it returns no point.
+- Reading the two official sources that can be read automatically: Civil Protection Chiapas bulletins, with the sentences that mention roads, and the daily forecast by municipality from the national weather service (SMN). Try it with `python -m tramo.sources`. If a page changes, it reports it instead of returning nothing.
 
-Not built yet: the map, the notice API, the editor panel, the Telegram bot and the weather sources. Only one of the four planned routes has data.
+A limit we found: none of the 15 latest bulletins gives a kilometre. Urgent closures are announced on social media, which we do not scrape, so a person will enter those with a link to the official post.
+
+Not built yet: the map, the notice API, the editor panel and the Telegram bot. Only one of the four planned routes has data.
 
 ## Run the tests
 
@@ -30,6 +33,6 @@ To rebuild `data/mex-195.json`, download the [Red Nacional de Caminos 2026](http
 
 ## Data and licence
 
-Road data: INEGI, Red Nacional de Caminos 2026, under INEGI's [terms of free use](https://www.inegi.org.mx/inegi/terminos.html). Tramo is not affiliated with INEGI or Civil Protection.
+Road data: INEGI, Red Nacional de Caminos 2026, under INEGI's [terms of free use](https://www.inegi.org.mx/inegi/terminos.html). Bulletins: Protección Civil Chiapas. Forecast: SMN-CONAGUA. Tramo is not affiliated with any of them.
 
 Code: MIT. See also [PRIOR_WORK.md](PRIOR_WORK.md) and [AI_USAGE.md](AI_USAGE.md).
