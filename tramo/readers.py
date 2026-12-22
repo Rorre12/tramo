@@ -1,9 +1,9 @@
-"""Watch the official sources: bulletins go to the editor, the forecast to the trips."""
+"""Watch the official sources: bulletins go to the editor, the weather to the trips."""
 import logging
 import threading
 from datetime import datetime
 
-from tramo import sources
+from tramo import reports, sources
 from tramo.config import CHIAPAS
 
 log = logging.getLogger("tramo.readers")
@@ -15,9 +15,10 @@ LATEST = 5  # bulletins looked at each time
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
-        self.days = {}
+        self.hours, self.front = {}, None
         self.status = {"bulletins": {"name": "Comunicados de Protección Civil", "read_at": None, "error": None},
-                       "forecast": {"name": "Pronóstico del SMN", "read_at": None, "error": None}}
+                       "fronts": {"name": "Aviso de frentes fríos del SMN", "read_at": None, "error": None},
+                       "forecast": {"name": "Pronóstico por hora del SMN", "read_at": None, "error": None}}
         self._stop, self._busy = threading.Event(), threading.Lock()
 
     def _attempt(self, name, read):
@@ -47,11 +48,15 @@ class Readers:
 
     def read_forecast(self):
         names = sorted({m for trip in self.trips.all for m in trip["municipalities"]})
-        self.days = sources.parse_forecast(self.fetch(sources.FORECAST), names)
+        self.hours = sources.parse_hours(self.fetch(sources.HOURS), names)
+
+    def read_front(self):
+        self.front = sources.parse_front(self.fetch(sources.FRONTS).decode("utf-8"))
 
     def check(self, forecast=True):
         with self._busy:
             self._attempt("bulletins", self.read_bulletins)
+            self._attempt("fronts", self.read_front)
             read_at = self.status["forecast"]["read_at"]
             if forecast and (read_at is None or self.clock.now() - read_at > FORECAST_EVERY):
                 self._attempt("forecast", self.read_forecast)
@@ -59,6 +64,7 @@ class Readers:
     def run(self):
         while not self._stop.is_set():
             self.check()
+            self.store.drop_reports(self.clock.now() - reports.LIFE)
             self._stop.wait(EVERY)
 
     def stop(self):

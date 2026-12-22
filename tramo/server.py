@@ -20,13 +20,17 @@ from tramo.bot import Bot
 from tramo.config import ROOT, Clock, setting
 from tramo.notices import SOURCES, STATUSES, Rejected, board, check, public
 from tramo.readers import Readers
+from tramo.sky import GIBS, Sky
 from tramo.store import Store
 from tramo.trips import Trips
+from tramo.weather import along, current_front
 
 WEB = ROOT / "web"
 LOGIN_TRIES, LOGIN_WINDOW = 5, 60
 TILES = "https://tiles.openfreemap.org"
-CSP = (f"default-src 'self'; connect-src 'self' {TILES}; img-src 'self' data: blob: {TILES}; "
+RELIEF = "https://s3.amazonaws.com/elevation-tiles-prod/"
+MAPS = f"{TILES} {RELIEF} {GIBS}/"
+CSP = (f"default-src 'self'; connect-src 'self' {MAPS}; img-src 'self' data: blob: {MAPS}; "
        "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'")
 mimetypes.add_type("text/javascript", ".mjs")  # Windows may not know it
 
@@ -45,15 +49,21 @@ class NoticeIn(BaseModel):
     draft: int | None = None   # the draft it comes from
 
 
+class Hidden(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=500)
+
+
 class Login(BaseModel):
     password: str = Field(max_length=200)
 
 
 def create_app(store, password, replay=False, bot=None, readers=None, background=True,
-               use_telegram=True):
+               use_telegram=True, sky=None):
     trips = Trips()
     clock = Clock(replay_day.START) if replay else Clock()
     bot = bot or Bot(store, trips, replay)
+    bot.clock = clock
+    sky = sky or Sky()
     readers = readers or Readers(store, trips, clock)
     sessions, failures = set(), []
     if replay:
@@ -71,7 +81,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         bot.stop()
         readers.stop()
 
-    app = FastAPI(title="Tramo", version="0.2", lifespan=lifespan,
+    app = FastAPI(title="Tramo", version="0.3", lifespan=lifespan,
                   description="Official road notices for four trips from Tuxtla Gutiérrez, Chiapas.")
 
     def editor(tramo_editor: str = Cookie("")):
@@ -94,7 +104,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 
     @app.get("/api/trips")
     def get_trips():
-        return {"trips": trips.all, "credit": "INEGI, Red Nacional de Caminos 2026"}
+        return {"trips": trips.all, "credits": trips.credits}
 
     @app.get("/api/board")
     def get_board():
@@ -116,12 +126,19 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         kms, places = trips.find(trip, q[:80])
         return {"understood": kms, "places": places}
 
-    @app.get("/api/trips/{trip}/forecast")
-    def forecast(trip: str):
+    @app.get("/api/trips/{trip}/weather")
+    def weather(trip: str):
+        """Rain by hour along the trip, best hour to leave and cold front notice."""
         if trip not in trips.by_id:
             raise HTTPException(404, "Ese viaje no existe.")
-        return {**readers.status["forecast"], "days": {
-            name: readers.days[name] for name in trips.by_id[trip]["municipalities"] if name in readers.days}}
+        now = clock.now()
+        return {**along(trips.by_id[trip], readers.hours, now), "source": readers.status["forecast"],
+                "front": current_front(replay_day.front(now) if replay else readers.front, now)}
+
+    @app.get("/api/sky")
+    def get_sky():
+        """Satellite pictures of the last hours, for the map."""
+        return sky.layer(clock.now())
 
     # Editor
 
@@ -175,6 +192,11 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
             raise HTTPException(404, "Ese aviso ya no está publicado.")
         store.withdraw(notice)
         tasks.add_task(bot.deliver_correction, found)
+        return {"ok": True}
+
+    @app.post("/api/reports/hide", dependencies=[Depends(editor)])
+    def hide_reports(form: Hidden):
+        store.hide_reports(form.ids)
         return {"ok": True}
 
     @app.post("/api/drafts/{draft}/dismiss", dependencies=[Depends(editor)])

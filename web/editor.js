@@ -63,6 +63,12 @@ function lists() {
         el('button', { type: 'button', class: 'quiet', onclick: () => { fill({ ...e, url: '', text: '', status: '', published_at: board.now, source: e.source_id, km_to: e.km_to }); form.url.focus() } }, 'Actualizar'),
         withdrawButton(e)))
   }) : [el('p', {}, 'No hay avisos vigentes.')])
+  $('reports').replaceChildren(...board.reports.length ? board.reports.map(r => el('article', { class: 'card' },
+    el('h3', {}, `${r.text}, cerca de ${r.near}`),
+    el('p', { class: 'small' }, `${r.people === 1 ? '1 persona' : `${r.people} personas`}, ${when(r.at, board.now)}`),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api('/reports/hide', { ids: r.ids }), 'Ocultado del mapa.') }, 'Ocultar'))))
+    : [el('p', {}, 'Nadie ha reportado en las últimas 6 horas.')])
 }
 
 /** Two presses instead of a browser dialog. */

@@ -21,6 +21,9 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     chat INTEGER NOT NULL, trip TEXT NOT NULL, PRIMARY KEY (chat, trip));
 CREATE TABLE IF NOT EXISTS deliveries (
     notice INTEGER NOT NULL, chat INTEGER NOT NULL, result TEXT NOT NULL, PRIMARY KEY (notice, chat));
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, trip TEXT NOT NULL, stop INTEGER NOT NULL,
+    kind TEXT NOT NULL, at REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
 """
 
 
@@ -35,7 +38,7 @@ class Store:
     def clear_notices(self):
         """Start a replay from zero, keeping the subscriptions."""
         with self._lock, self._db:
-            for table in ("notices", "drafts", "deliveries"):
+            for table in ("notices", "drafts", "deliveries", "reports"):
                 self._db.execute(f"DELETE FROM {table}")
 
     def close(self):
@@ -94,6 +97,26 @@ class Store:
     def close_draft(self, draft_id):
         self._write("UPDATE drafts SET open = 0 WHERE id = ?", draft_id)
 
+    # Reports of travellers
+
+    def add_report(self, chat, trip, stop, kind, at):
+        self._write("INSERT INTO reports (chat, trip, stop, kind, at) VALUES (?, ?, ?, ?, ?)",
+                    chat, trip, stop, kind, at)
+
+    def last_report(self, chat):
+        return self._read("SELECT MAX(at) AS at FROM reports WHERE chat = ?", chat)[0]["at"]
+
+    def reports_since(self, moment):
+        """Without the chat: nobody else needs to know who said it."""
+        return self._read("SELECT id, trip, stop, kind, at FROM reports WHERE at > ? AND NOT hidden", moment)
+
+    def hide_reports(self, ids):
+        marks = ", ".join("?" * len(ids))
+        self._write(f"UPDATE reports SET hidden = 1 WHERE id IN ({marks})", *ids)
+
+    def drop_reports(self, before):
+        self._write("DELETE FROM reports WHERE at <= ?", before)
+
     # Subscriptions
 
     def toggle(self, chat, trip):
@@ -115,6 +138,7 @@ class Store:
         with self._lock, self._db:
             self._db.execute("DELETE FROM subscriptions WHERE chat = ?", (chat,))
             self._db.execute("DELETE FROM deliveries WHERE chat = ?", (chat,))
+            self._db.execute("DELETE FROM reports WHERE chat = ?", (chat,))
 
     def claim_delivery(self, notice_id, chat):
         """True only the first time, so nobody gets the same notice twice."""

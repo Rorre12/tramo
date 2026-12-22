@@ -50,6 +50,7 @@ export async function api(path, body) {
 const ZONE = { timeZone: 'America/Mexico_City' }
 const clock = new Intl.DateTimeFormat('es-MX', { ...ZONE, hour: 'numeric', minute: '2-digit', hour12: true })
 const day = new Intl.DateTimeFormat('es-MX', { ...ZONE, day: 'numeric', month: 'short' })
+const weekday = new Intl.DateTimeFormat('es-MX', { ...ZONE, weekday: 'long', day: 'numeric' })
 
 /** 'hoy, 8:20 a.m.' or '8 dic, 8:20 a.m.' */
 export function when(seconds, now) {
@@ -57,6 +58,12 @@ export function when(seconds, now) {
   const same = day.format(date) === day.format(new Date(now * 1000))
   return `${same ? 'hoy' : day.format(date)}, ${clock.format(date)}`
 }
+
+/** '8:00 a.m.' */
+export const hour = seconds => clock.format(new Date(seconds * 1000))
+
+/** '2026-12-24' -> 'jueves 24' */
+export const dayName = date => weekday.format(new Date(date + 'T12:00:00-06:00')).replace(',', '')
 
 export function ago(seconds, now) {
   const minutes = Math.max(0, Math.round((now - seconds) / 60))

@@ -1,5 +1,5 @@
 import * as maplibregl from '/vendor/maplibre/maplibre-gl.mjs'
-import { STATE, ago, api, el, icon, when } from '/common.js'
+import { STATE, ago, api, dayName, el, hour, icon, when } from '/common.js'
 
 const $ = id => document.getElementById(id)
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -94,16 +94,26 @@ function answer() {
     ...events.map(noticeCard))
 }
 
-async function forecast() {
+async function weather() {
   const asked = current
-  const data = await api(`/trips/${asked}/forecast`).catch(() => null)
+  const data = await api(`/trips/${asked}/weather`).catch(() => null)
   if (asked !== current) return
-  const today = board && new Date((board.now - 6 * 3600) * 1000).toISOString().slice(0, 10)
-  const rows = Object.entries(data?.days ?? {}).map(([name, days]) => [name, days.find(d => d.date === today)]).filter(([, d]) => d)
-  $('forecast').replaceChildren(...rows.length ? [
-    el('h2', {}, 'Lluvia hoy en el camino'),
-    el('ul', { class: 'rain' }, ...rows.map(([name, d]) => el('li', {}, el('span', {}, name), el('strong', {}, `${Math.round(d.rain_chance)} %`), el('small', {}, `${d.rain_mm} mm`)))),
-    el('p', { class: 'small' }, 'Probabilidad de lluvia. Fuente: SMN-CONAGUA.')] : [])
+  const { days = [], front } = data ?? {}
+  $('weather').replaceChildren(...days.length ? [
+    el('h2', {}, 'Lluvia según tu hora de salida'),
+    el('ul', {}, ...days.map(({ date, most, best }) => el('li', {}, el('strong', {}, dayName(date), ': '),
+      best ? `hay menos lluvia si sales a las ${hour(best.at)} (${best.rain_chance ? `${Math.round(best.rain_chance)} % en ${best.worst}` : 'nada pronosticado'}).`
+        : most ? `${Math.round(most)} % de lluvia a cualquier hora.` : 'sin lluvia pronosticada en el camino.'))),
+    el('p', { class: 'small' }, 'Pronóstico por hora del SMN en cada pueblo, a la hora en que pasarías. No dice si la carretera está abierta.')] : [],
+  ...front ? [el('h2', {}, 'Frente frío'), ...front.mentions.map(m => el('p', {}, m.text)),
+    el('p', { class: 'small' }, el('a', { href: front.url, target: '_blank', rel: 'noopener noreferrer' }, `Aviso ${front.number} del SMN`), `, ${when(front.issued_at, board.now)}`)] : [])
+}
+
+function reports() {
+  const groups = board.reports.filter(r => r.trip === current)
+  $('reports').replaceChildren(...groups.length ? [el('h2', {}, 'Lo que cuentan viajeros'),
+    el('p', { class: 'small' }, 'No es oficial y no cambia el estado del viaje.'),
+    el('ul', {}, ...groups.map(g => el('li', {}, `${g.text}, cerca de ${g.near}. ${g.people === 1 ? '1 persona' : `${g.people} personas`}, ${ago(g.at, board.now)}.`)))] : [])
 }
 
 function sourceStatus() {
@@ -116,7 +126,7 @@ function choose(id) {
   history.replaceState(null, '', '#' + id)
   pin?.remove()
   $('found').textContent = ''
-  tripButtons(); answer(); forecast()
+  tripButtons(); answer(); reports(); weather()
   if (mapReady) { drawTrip(); drawEvents() }
 }
 
@@ -133,12 +143,12 @@ async function refresh() {
   $('replay').hidden = !board.replay
   sourceStatus()
   // Redraw only when something changed, so open details and focus are kept.
-  const next = JSON.stringify([board.events, board.trips, Math.floor(board.now / 60)])
+  const next = JSON.stringify([board.events, board.trips, board.reports, Math.floor(board.now / 60)])
   if (current && next !== shown) {
     const focused = document.activeElement?.closest('#trips, #answer')
     const open = document.querySelector('#answer details')?.open
     if (!focused || !JSON.parse(shown || '[[]]')[0] || JSON.stringify(JSON.parse(shown)[0]) !== JSON.stringify(board.events)) {
-      tripButtons(); answer()
+      tripButtons(); answer(); reports()
       if (open) document.querySelector('#answer details')?.setAttribute('open', '')
       if (mapReady) drawEvents()
       shown = next

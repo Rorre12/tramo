@@ -1,7 +1,8 @@
 """Replay of the real closure of 8 December 2026 on highway 195.
 
 The two posts by Civil Protection wait in the editor's inbox at the hour they
-came out. The texts are summaries; the links go to the original posts.
+came out. The texts are summaries; the links go to the original posts. The cold
+front notices are quoted from the PDFs that the weather service still serves.
 """
 from datetime import datetime
 
@@ -21,6 +22,25 @@ POSTS = [
      "Paso provisional en un solo carril en el km 87, con trabajos de la SICT.",
      {"section": "mex-195", "km_from": 87, "status": "one_lane", "hours": 24}),
 ]
+
+
+SMN = "https://smn.conagua.gob.mx/tools/GUI/PortalLaravel/public/generarPDFFrentesFrios/"
+FRONTS = [
+    {"number": "196", "issued_at": datetime(2026, 12, 7, 22, tzinfo=CHIAPAS).timestamp(), "url": SMN + "635",
+     "mentions": [{"day": "2026-12-08", "text": "El frente núm. 11 se mantendrá como estacionario sobre el golfo de "
+                   "México el sureste del país, y su interacción con un canal de baja presión sobre la península de "
+                   "Yucatán, propiciarán lluvias puntuales intensas en zonas de Veracruz, Oaxaca, Chiapas y Tabasco."}]},
+    {"number": "197", "issued_at": at(10, 0).timestamp(), "url": SMN + "636",
+     "mentions": [{"day": "2026-12-08", "text": "El frente núm. 11 se mantendrá como estacionario sobre el sur del golfo "
+                   "de México, en interacción con un canal de baja presión sobre el sureste mexicano y la península de "
+                   "Yucatán, ocasionarán lluvias puntuales intensas en zonas de Veracruz (sur), Chiapas (noroeste) y "
+                   "Tabasco (oeste)."}]},
+]
+
+
+def front(now):
+    """The cold front notice in force at that hour."""
+    return max((f for f in FRONTS if f["issued_at"] <= now), key=lambda f: f["issued_at"], default=None)
 
 
 def load(store, clock):

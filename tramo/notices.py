@@ -1,6 +1,7 @@
 """The rules of a notice: who can be quoted, when it expires, what a trip shows."""
 from urllib.parse import urlsplit
 
+from tramo import reports
 from tramo.config import spoken_time
 from tramo.trips import UnknownPlace
 
@@ -19,6 +20,7 @@ SOURCES = {
 # From worst to best. "open" ends an event.
 STATUSES = {"closed": "Cierre total", "one_lane": "Paso en un carril",
             "caution": "Precaución", "open": "Reabierta"}
+STATE_TEXT = {**STATUSES, "unconfirmed": "Hubo un aviso y nadie ha confirmado que terminó", "none": "Sin avisos"}
 SEVERITY = {"closed": 4, "one_lane": 3, "unconfirmed": 2, "caution": 1, "open": 0.5}
 
 
@@ -104,7 +106,7 @@ def board(store, trips, now):
             states[trip]["events"].append(latest["event"])
             if SEVERITY.get(state, 0) > SEVERITY.get(states[trip]["state"], 0):
                 states[trip]["state"] = state
-    return {"events": events, "trips": states}
+    return {"events": events, "trips": states, "reports": reports.on_screen(store, trips, now)}
 
 
 REPLAY_LABEL = "REPETICIÓN del 8 de diciembre de 2026. No es un aviso de hoy."

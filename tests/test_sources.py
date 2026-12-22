@@ -2,7 +2,7 @@ import gzip
 import json
 import unittest
 
-from tramo.sources import SourceChanged, parse_bulletin, parse_bulletin_list, parse_forecast
+from tramo.sources import SourceChanged, parse_bulletin, parse_bulletin_list, parse_front, parse_hours
 
 # Same structure as the real pages, with invented and shortened text.
 LIST = '''<a href="https://example.test/boletines/2026/040" class="prensa-title"
@@ -13,9 +13,17 @@ BULLETIN = '''<h4>Comunicado # 040   |   2026-12-08</h4>
 Hay deslizamientos en el tramo Pichucalco–Ixtacomitán, km 86+400.&nbsp;Evite cruzar ríos.</p></div>'''
 
 
+FRONT = """<p>No. Aviso: 224</p><p>Emisi&oacute;n: 2026-12-21 22:00:00</p>
+<a href="https://smn.conagua.gob.mx/x/generarPDFFrentesFrios/663">PDF</a>
+<p>Lluvias en Chiapas dentro de la descripci&oacute;n general.</p>
+<h4>1-Pron&oacute;stico para 2026-12-23</h4><div>Lluvias fuertes en Veracruz. Viento en Chiapas.</div>
+<h4>2-Pron&oacute;stico para 2026-12-24</h4><div>El frente fr&iacute;o n&uacute;m. 14 dejar&aacute; lluvias
+intensas en Oaxaca y Chiapas; as&iacute; como lluvias fuertes en Puebla. Habr&aacute; heladas.</div>"""
+
+
 def row(**changes):
-    return {"nes": "Chiapas", "nmun": "Nicolás Ruíz", "dloc": "20261219T00", "desciel": "Nublado",
-            "prec": "5.8", "probprec": "75", "raf": "12.3", **changes}
+    return {"nes": "Chiapas", "nmun": "Nicolás Ruíz", "hloc": "20261219T06", "desciel": "Nublado",
+            "prec": "5.8", "probprec": "75", "temp": "18.4", **changes}
 
 
 class Bulletins(unittest.TestCase):
@@ -38,20 +46,44 @@ class Bulletins(unittest.TestCase):
                 parse("<html>Sitio en mantenimiento</html>")
 
 
-class Forecast(unittest.TestCase):
+class Hours(unittest.TestCase):
+    def parse(self, rows, encoding="utf-8"):
+        raw = gzip.compress(json.dumps(rows, ensure_ascii=False).encode(encoding))
+        return parse_hours(raw, ["Nicolás Ruíz"])["Nicolás Ruíz"]
+
     def test_both_encodings_keep_the_accents(self):
-        rows = [row(dloc="20261220T00"), row(), row(nes="Tabasco", prec="99")]
+        rows = [row(hloc="20261219T07"), row(), row(nes="Tabasco", probprec="99")]
         for encoding in ("utf-8", "latin-1"):
             with self.subTest(encoding):
-                raw = gzip.compress(json.dumps(rows, ensure_ascii=False).encode(encoding))
-                days = parse_forecast(raw, ["Nicolás Ruíz"])["Nicolás Ruíz"]
-                self.assertEqual([d["date"] for d in days], ["2026-12-19", "2026-12-20"])
-                self.assertEqual(days[0]["rain_mm"], 5.8)
+                hours = self.parse(rows, encoding)
+                self.assertEqual([h["at"] for h in hours], [1797681600.0, 1797685200.0])  # 6 and 7 a.m.
+                self.assertEqual(hours[0]["rain_chance"], 75)
+
+    def test_a_long_file_is_read_in_pieces_without_losing_rows(self):
+        rows = [row(nes="Oaxaca") for _ in range(3000)]
+        for i in range(48):
+            rows.insert(i * 60, row(hloc=f"202612{19 + i // 24}T{i % 24:02}"))
+        self.assertEqual(len(self.parse(rows)), 48)
 
     def test_problems_are_reported_not_ignored(self):
-        for raw in (b"<html>", b"[{}]", b"[]"):
+        broken = gzip.compress(json.dumps([row(prec="x")]).encode())
+        for raw in (b"<html>", b"[{}]", b"[]", b"\x1f\x8bnot gzip", broken):
             with self.subTest(raw), self.assertRaises(SourceChanged):
-                parse_forecast(raw, ["Pichucalco"])
+                parse_hours(raw, ["Nicolás Ruíz"])
+
+
+class Fronts(unittest.TestCase):
+    def test_only_the_rain_forecast_for_the_state(self):
+        front = parse_front(FRONT)
+        self.assertEqual((front["number"], front["issued_at"]), ("224", 1797912000.0))
+        self.assertTrue(front["url"].endswith("/663"))
+        self.assertEqual(front["mentions"], [{
+            "day": "2026-12-24", "text": "El frente frío núm. 14 dejará lluvias intensas en Oaxaca y Chiapas."}])
+
+    def test_a_changed_page_is_reported_not_ignored(self):
+        for page in ("<html>Sitio en mantenimiento</html>", "Emisión: 2026-12-21 22:00:00"):
+            with self.subTest(page), self.assertRaises(SourceChanged):
+                parse_front(page)
 
 
 if __name__ == "__main__":
