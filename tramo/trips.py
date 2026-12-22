@@ -14,7 +14,7 @@ class UnknownPlace(ValueError):
 class Trips:
     def __init__(self):
         data = json.loads((DATA / "trips.json").read_text(encoding="utf-8"))
-        self.all = data["trips"]
+        self.all, self.credits = data["trips"], data["credits"]
         self.by_id = {trip["id"]: trip for trip in self.all}
         self.sections = {s["id"]: s for trip in self.all for s in trip["sections"]}
         self.roads = {s["road"]: Road.load(DATA / f"{s['road']}.json")
