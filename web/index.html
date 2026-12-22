@@ -2,41 +2,45 @@
 <html lang="es-MX">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tramo: ¿está abierta tu carretera?</title>
-<meta name="description" content="Avisos oficiales de cuatro carreteras que salen de Tuxtla Gutiérrez, con su fuente y su hora.">
-<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/style.css">
-<script type="module" src="/app.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tramo: tu viaje por carretera en Chiapas</title>
+<meta name="description" content="Avisos oficiales de carretera, otro camino si hay un cierre y la lluvia que te toca según la hora en que salgas de Tuxtla.">
+<meta name="theme-color" content="#0d3b37">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400;500;600;700;800&amp;display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="scene.js">
+<script type="module" src="app.js"></script>
 </head>
-<body class="home">
-<p id="replay" class="replay" hidden>Repetición del 8 de diciembre de 2026. No son avisos de hoy.</p>
-<main>
-  <header>
-    <h1>Tramo</h1>
-    <p>Desde Tuxtla, ¿a dónde vas?</p>
+<body class="loading">
+<a class="skip" href="#body">Ir a los detalles del viaje</a>
+<main class="window" id="window">
+  <h1 class="sr" id="title">Tramo: tu viaje por carretera en Chiapas</h1>
+  <div class="map" id="map" role="region" aria-label="Mapa en vivo"><div id="tiles"></div></div>
+  <div class="scene" id="scene">
+    <canvas id="land"></canvas>
+    <canvas id="over"></canvas>
+    <div class="labels" id="labels"></div>
+  </div>
+  <header class="top">
+    <div class="bar-top">
+      <button type="button" class="where" id="where" aria-haspopup="dialog"></button>
+      <button type="button" class="flip" id="flip"></button>
+    </div>
+    <div class="ways" id="ways" role="group" aria-label="Caminos"></div>
+    <div class="say" id="say"></div>
   </header>
-  <nav id="trips" aria-label="Viajes"></nav>
-  <p id="problem" class="problem" role="alert" hidden></p>
-  <section id="answer" aria-live="polite"></section>
-  <form id="find">
-    <label for="km">Buscar un kilómetro de este viaje</label>
-    <div class="row"><input id="km" autocomplete="off" placeholder="km 86+400"><button>Buscar</button></div>
-    <p id="found" role="status"></p>
-  </form>
-  <section id="reports"></section>
-  <section id="weather"></section>
-  <section class="follow">
-    <h2>Que te llegue solo</h2>
-    <p>Elige tus viajes en Telegram y recibe cada aviso con su fuente.</p>
-    <a class="button" href="https://t.me/tramo_chiapas_bot" target="_blank" rel="noopener">Abrir el bot de Telegram</a>
-  </section>
-  <footer>
-    <div id="sources"></div>
-    <p>Tramo no es un sitio oficial. Antes de salir, confirma con Protección Civil. Carreteras: INEGI, Red Nacional de Caminos 2026.</p>
-  </footer>
+  <div class="legend" id="legend" role="status"></div>
+  <div class="tools" id="tools"></div>
 </main>
-<div id="map" role="region" aria-label="Mapa del viaje"></div>
+<section class="sheet" id="sheet" aria-label="Tu viaje">
+  <button type="button" class="grip" id="grip" aria-expanded="false" aria-controls="body"><span class="sr">Ver el detalle del viaje</span></button>
+  <section class="hours" id="hours" aria-label="Hora de salida"></section>
+  <div class="body" id="body" tabindex="-1"></div>
+</section>
+<dialog class="picker" id="picker" aria-labelledby="picker-title"></dialog>
+<div class="sr" id="spoken" role="status"></div>
+<noscript><p class="plain">Tramo necesita JavaScript. Los avisos también llegan por Telegram, y los oficiales están en la página de Protección Civil de Chiapas.</p></noscript>
 </body>
 </html>

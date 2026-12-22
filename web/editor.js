@@ -1,4 +1,4 @@
-import { STATE, api, el, icon, when } from '/common.js'
+import { STATE, api, el, icon, when } from './common.js'
 
 const $ = id => document.getElementById(id)
 const form = $('notice')

@@ -1,4 +1,4 @@
-// Shared by the map and the editor panel.
+// Shared by the page and the editor panel: icons, words, hours and how to ask the server.
 
 const ICONS = { // Lucide, ISC licence
   closed: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
@@ -7,6 +7,36 @@ const ICONS = { // Lucide, ISC licence
   unconfirmed: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
   open: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   none: '<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',
+  rain: '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/>',
+  drizzle: '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M8 19v1"/><path d="M8 14v1"/><path d="M16 19v1"/><path d="M16 14v1"/><path d="M12 21v1"/><path d="M12 16v1"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  partly: '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/>',
+  veiled: '<path d="M13 16a3 3 0 0 1 0 6H7a5 5 0 1 1 4.9-6z"/><path d="M18.376 14.512a6 6 0 0 0 3.461-4.127c.148-.625-.659-.97-1.248-.714a4 4 0 0 1-5.259-5.26c.255-.589-.09-1.395-.716-1.248a6 6 0 0 0-4.594 5.36"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  front: '<path d="M12.8 19.6A2 2 0 1 0 14 16H2"/><path d="M17.5 8a2.5 2.5 0 1 1 2 4H2"/><path d="M9.8 4.4A2 2 0 1 1 11 8H2"/>',
+  water: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.500-2 5-2 1.3 0 1.9.5 2.500 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
+  said: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>',
+  people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
+  out: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  play: '<path d="M6 4.500v15a1 1 0 0 0 1.520.85l12.300-7.500a1 1 0 0 0 0-1.700L7.520 3.650A1 1 0 0 0 6 4.500Z"/>',
+  stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  peak: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
+  close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  layers: '<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.600 3.910a2 2 0 0 0 1.650 0l8.580-3.900A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.600 3.910a2 2 0 0 0 1.650 0l8.580-3.900A1 1 0 0 0 22 17"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>', minus: '<path d="M5 12h14"/>',
+  map: '<path d="M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.830A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.830A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z"/><path d="M15 5.764v15"/><path d="M9 3.236v15"/>',
+  search: '<path d="m21 21-4.340-4.340"/><circle cx="11" cy="11" r="8"/>',
+  pin: '<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>',
+  keep: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
+  sign: '<path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.387.56l2.307 2.220a1 1 0 0 1 0 1.440l-2.307 2.220A2 2 0 0 1 18 13H6a2 2 0 0 1-1.387-.56l-2.306-2.220a1 1 0 0 1 0-1.440l2.306-2.220A2 2 0 0 1 6 6z"/>',
+  no_way: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.500c.4 0 .9-.1 1.300-.2"/><path d="M5.200 5.200A3.500 3.530 0 0 0 6.500 12H12"/><path d="m2 2 20 20"/><path d="M21 15.300a3.500 3.500 0 0 0-3.300-3.300"/><path d="M15 5h-4.300"/><circle cx="18" cy="5" r="3"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  satellite: '<path d="m13.500 6.500-3.148-3.148a1.205 1.205 0 0 0-1.704 0L6.352 5.648a1.205 1.205 0 0 0 0 1.704L9.500 10.500"/><path d="M16.500 7.500 19 5"/><path d="m17.500 10.500 3.148 3.148a1.205 1.205 0 0 1 0 1.704l-2.296 2.296a1.205 1.205 0 0 1-1.704 0L13.500 14.500"/><path d="M9 21a6 6 0 0 0-6-6"/><path d="M9.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l4.296-4.296a1.205 1.205 0 0 0 0-1.704l-2.296-2.296a1.205 1.205 0 0 0-1.704 0z"/>',
+  frame: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
 }
 
 export const STATE = {
@@ -14,13 +44,21 @@ export const STATE = {
   unconfirmed: 'Aviso vencido, sin confirmar', open: 'Reabierta', none: 'Sin avisos',
 }
 
-export function icon(name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+const SVG = 'http://www.w3.org/2000/svg'
+export function icon(name, size) {
+  const svg = document.createElementNS(SVG, 'svg')
   svg.setAttribute('viewBox', '0 0 24 24')
   svg.setAttribute('class', 'icon')
   svg.setAttribute('aria-hidden', 'true')
+  if (size) { svg.setAttribute('width', size); svg.setAttribute('height', size) }
   svg.innerHTML = ICONS[name] // constants above, never text from a notice
   return svg
+}
+export function shape(tag, attributes = {}, ...children) {
+  const node = document.createElementNS(SVG, tag)
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
+  node.append(...children)
+  return node
 }
 
 /** el('p', {class: 'x'}, 'text', child): text is always added as text, not as HTML. */
@@ -31,12 +69,16 @@ export function el(tag, attributes = {}, ...children) {
     else if (value === true) node.setAttribute(key, '')
     else if (value !== false && value != null) node.setAttribute(key, value)
   }
-  node.append(...children.filter(child => child != null))
+  node.append(...children.flat().filter(child => child != null && child !== false))
   return node
 }
+/** Changes what is inside a node, skipping what is missing. */
+export const put = (node, ...children) => node.replaceChildren(...children.flat().filter(child => child != null && child !== false))
+export const link = (url, ...text) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...text)
 
+/** The address is relative: the same page also works inside a folder. */
 export async function api(path, body) {
-  const response = await fetch('/api' + path, body === undefined ? {} : {
+  const response = await fetch('api' + path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
   const data = await response.json().catch(() => ({}))
@@ -51,19 +93,31 @@ const ZONE = { timeZone: 'America/Mexico_City' }
 const clock = new Intl.DateTimeFormat('es-MX', { ...ZONE, hour: 'numeric', minute: '2-digit', hour12: true })
 const day = new Intl.DateTimeFormat('es-MX', { ...ZONE, day: 'numeric', month: 'short' })
 const weekday = new Intl.DateTimeFormat('es-MX', { ...ZONE, weekday: 'long', day: 'numeric' })
+const word = new Intl.DateTimeFormat('es-MX', { ...ZONE, weekday: 'long' })
 
 /** 'hoy, 8:20 a.m.' or '8 dic, 8:20 a.m.' */
 export function when(seconds, now) {
   const date = new Date(seconds * 1000)
   const same = day.format(date) === day.format(new Date(now * 1000))
-  return `${same ? 'hoy' : day.format(date)}, ${clock.format(date)}`
+  return `${same ? 'hoy' : day.format(date)}, ${hour(seconds)}`
 }
 
 /** '8:00 a.m.' */
-export const hour = seconds => clock.format(new Date(seconds * 1000))
+export const hour = seconds => clock.format(new Date(seconds * 1000)).replace(/\s*([ap])\.\s*m\./, ' $1.m.')
+/** '8 a.m.', or '8:20 a.m.' if it is not on the hour */
+export const shortHour = seconds => hour(seconds).replace(':00', '')
 
 /** '2026-12-24' -> 'jueves 24' */
 export const dayName = date => weekday.format(new Date(date + 'T12:00:00-06:00')).replace(',', '')
+/** Midnight of that day in Chiapas, which has no summer time. */
+export const midnight = seconds => Math.floor((seconds - 21600) / 86400) * 86400 + 21600
+/** 'Hoy', 'Mañana' or 'Jueves' */
+export function dayWord(seconds, now) {
+  const days = Math.round((midnight(seconds) - midnight(now)) / 86400)
+  if (days < 2) return ['Hoy', 'Mañana'][days] ?? 'Ayer'
+  const text = word.format(new Date(seconds * 1000))
+  return text[0].toUpperCase() + text.slice(1)
+}
 
 export function ago(seconds, now) {
   const minutes = Math.max(0, Math.round((now - seconds) / 60))
@@ -72,3 +126,8 @@ export function ago(seconds, now) {
   const hours = Math.round(minutes / 60)
   return hours < 48 ? `hace ${hours} h` : `hace ${Math.round(hours / 24)} días`
 }
+export const duration = m => m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`
+/** Closes a sentence. "4:49 a.m." already ends in a full stop. */
+export const dot = text => text.endsWith('.') ? text : text + '.'
+export const number = n => Math.round(n).toLocaleString('es-MX')
+export const people = n => n === 1 ? '1 persona' : `${number(n)} personas`

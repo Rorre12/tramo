@@ -1,0 +1,396 @@
+// The live map: our own picture of the relief, the roads of the state, the trip on top
+// and the rain that is expected at the hour in which the van is where you left it.
+import * as maplibregl from './vendor/maplibre/maplibre-gl.mjs'
+import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, when } from './common.js'
+import { calm, clamp, fit, mix, smooth } from './motion.js'
+import { drawCar, parked } from './car.js'
+import { RAIN, corners, hourly, minuteAt, passing, pointAt, strength, sunAt } from './way.js'
+
+const PICTURE = [[-94.92188, 18.64625], [-90, 18.64625], [-90, 13.9234], [-94.92188, 13.9234]] // scripts/draw_map.py
+const FIELD = [[-94.5, 18.3], [-90, 18.3], [-90, 14.2], [-94.5, 14.2]]  // where the rain is painted
+const WIDE = 180                                                        // pixels of that picture
+const CLOSE = 9                                                         // from this zoom on, live tiles add detail
+const INK = '#10302f', PAPER = '#e6eeea'
+const LAND = [0, '#dcebd2', 150, '#cfe4ca', 600, '#b9d8bc', 1100, '#9cc8ab', 1700, '#7db398', 2300, '#639d86', 3200, '#4d8574', 4000, '#3f7466']
+const DAY = [[86, 160, 208, .5], [36, 112, 166, .68], [14, 60, 100, .8]], NIGHT = [[96, 160, 200, .42], [130, 196, 236, .62], [196, 230, 250, .82]]
+
+const none = { type: 'FeatureCollection', features: [] }
+const many = features => ({ type: 'FeatureCollection', features })
+const line = (coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'LineString', coordinates } })
+const spot = (coordinates, properties = {}) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates } })
+const ROUND = { 'line-cap': 'round', 'line-join': 'round' }
+const grow = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops]
+const comes = most => grow(CLOSE, 0, CLOSE + 1, most)
+const wide = zoomed => ({ minzoom: CLOSE, ...zoomed })
+
+const SOME = ['>=', ['get', 'people'], ['step', ['zoom'], 30000, 7, 14000, 8, 7000, 9, 2500, 10, 0]] // from far, only the bigger ones have a name
+const AROUND = ['literal', ['left', [.85, 0], 'right', [-.85, 0], 'bottom', [0, -.85], 'top', [0, .85]]]
+const LAST = ['literal', [...AROUND[1], 'left', [2.6, 0], 'right', [-2.6, 0], 'left', [2.6, -1.6], 'right', [-2.6, -1.6]]], FIRST = ['literal', ['top', [0, .8], 'right', [-1.4, 0]]] // the van is over the first town
+const EDGE = ['literal', ['top', [0, .85], 'bottom', [0, -.85], 'right', [-.85, 0], 'left', [.85, 0]]] // beside the edge of the screen there is no room on the right
+
+function style(rain) {
+  return {
+    version: 8, transition: { duration: 160, delay: 0 },
+    sources: {
+      picture: { type: 'image', url: new URL('relief.webp', import.meta.url).href, coordinates: PICTURE },
+      base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
+      relief: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12 },
+      rain: { type: 'canvas', canvas: rain, coordinates: FIELD, animate: false },
+      roads: { type: 'geojson', data: none }, alone: { type: 'geojson', data: none }, others: { type: 'geojson', data: none },
+      trip: { type: 'geojson', data: none }, block: { type: 'geojson', data: none },
+      places: { type: 'geojson', data: none }, stops: { type: 'geojson', data: none }, floods: { type: 'geojson', data: none }, room: { type: 'geojson', data: none },
+    },
+    layers: [
+      { id: 'paper', type: 'background', paint: { 'background-color': PAPER } },
+      { id: 'picture', type: 'raster', source: 'picture', paint: { 'raster-fade-duration': 0 } },
+      // Closer, the picture is not enough
+      { id: 'heights', type: 'color-relief', source: 'relief', ...wide(), paint: { 'color-relief-opacity': comes(1), 'color-relief-color': ['interpolate', ['linear'], ['elevation'], ...LAND] } },
+      { id: 'shade', type: 'hillshade', source: 'relief', ...wide(), paint: { 'hillshade-exaggeration': comes(.45), 'hillshade-shadow-color': '#1d5a56', 'hillshade-highlight-color': '#fffdf0', 'hillshade-accent-color': '#3f7466', 'hillshade-illumination-direction': 315 } },
+      { id: 'rivers', type: 'line', source: 'base', 'source-layer': 'waterway', ...wide(), filter: ['==', ['get', 'class'], 'river'], layout: ROUND, paint: { 'line-color': '#7dbabd', 'line-opacity': comes(1), 'line-width': grow(9, .8, 13, 4) } },
+      { id: 'water', type: 'fill', source: 'base', 'source-layer': 'water', ...wide(), paint: { 'fill-color': '#8cc4c6', 'fill-opacity': comes(1) } },
+      { id: 'streets', type: 'line', source: 'base', 'source-layer': 'transportation', ...wide(), filter: ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], layout: ROUND,
+        paint: { 'line-color': '#fff', 'line-opacity': comes(.75), 'line-width': grow(9, .4, 13, ['match', ['get', 'class'], ['minor', 'tertiary'], 1.4, 3]) } },
+      { id: 'night', type: 'background', paint: { 'background-color': '#062a30', 'background-opacity': 0 } },
+      { id: 'rain', type: 'raster', source: 'rain', paint: { 'raster-fade-duration': 0, 'raster-opacity': 1 } },
+      { id: 'roads-edge', type: 'line', source: 'roads', layout: ROUND, paint: { 'line-color': '#2f6a5e', 'line-opacity': .35, 'line-width': grow(6, 2, 10, 6) } },
+      { id: 'roads', type: 'line', source: 'roads', layout: ROUND, paint: { 'line-color': '#fff', 'line-opacity': .92, 'line-width': grow(6, 1, 10, 3.4) } },
+      { id: 'alone-pick', type: 'line', source: 'alone', filter: ['==', ['get', 'i'], -1], layout: ROUND, paint: { 'line-color': INK, 'line-width': grow(6, 9, 10, 16) } },
+      { id: 'alone-edge', type: 'line', source: 'alone', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#fff', 'line-width': grow(6, 5, 10, 10) } },
+      { id: 'alone', type: 'line', source: 'alone', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#6b2d5c', 'line-width': grow(6, 2.6, 10, 6) } },
+      { id: 'others-edge', type: 'line', source: 'others', layout: ROUND, paint: { 'line-color': '#fff', 'line-width': 8 } },
+      { id: 'others', type: 'line', source: 'others', layout: ROUND, paint: { 'line-color': '#146356', 'line-width': 4 } },
+      { id: 'lights', type: 'circle', source: 'places', paint: { 'circle-color': '#ffce7a', 'circle-blur': 1, 'circle-opacity': 0, 'circle-radius': grow(6, ['interpolate', ['linear'], ['get', 'size'], 3, 5, 6, 17], 10, ['interpolate', ['linear'], ['get', 'size'], 3, 14, 6, 60]) } },
+      { id: 'trip-edge', type: 'line', source: 'trip', layout: ROUND, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': .95 } },
+      { id: 'trip', type: 'line', source: 'trip', filter: ['!', ['get', 'after']], layout: ROUND, paint: { 'line-color': '#ffb429', 'line-width': 5 } },
+      { id: 'after', type: 'line', source: 'trip', filter: ['get', 'after'], layout: ROUND, paint: { 'line-color': '#7c908d', 'line-width': 4, 'line-dasharray': [.1, 2] } },
+      { id: 'block', type: 'line', source: 'block', layout: ROUND, paint: { 'line-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', '#d98a00'], 'line-width': 8 } },
+      { id: 'floods', type: 'circle', source: 'floods', layout: { visibility: 'none' }, paint: { 'circle-color': '#1c6ea4', 'circle-radius': grow(6, 4, 10, 8), 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } },
+      { id: 'places', type: 'circle', source: 'places', paint: { 'circle-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', 'none', '#fff', '#ffb429'], 'circle-radius': grow(6, ['case', ['==', ['get', 'state'], 'none'], 2.4, 5.5], 10, ['case', ['==', ['get', 'state'], 'none'], 5, 8]), 'circle-stroke-color': ['case', ['==', ['get', 'state'], 'none'], '#2f6a5e', '#fff'], 'circle-stroke-width': grow(6, 1.2, 10, 2) } },
+      { id: 'names', type: 'symbol', source: 'places', filter: SOME, layout: { 'text-field': ['get', 'name'], 'text-font': ['Medium', 'Gabarito'], 'text-size': grow(6, 11.5, 10, 15), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .6, 'text-justify': 'auto', 'symbol-sort-key': ['-', 0, ['get', 'people']], 'text-padding': 5 }, paint: { 'text-color': INK, 'text-halo-color': '#ffffffd9', 'text-halo-width': 1.6 } },
+      { id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-color': '#fff', 'circle-radius': grow(6.8, ['case', ['get', 'end'], 5, 2.4], 8.2, ['case', ['get', 'end'], 6, 4.2]), 'circle-stroke-color': '#0a2f2b', 'circle-stroke-width': grow(6.8, 2, 8.2, 3) } },
+      { id: 'towns', type: 'symbol', source: 'stops', layout: { 'text-field': ['format', ['get', 'name'], {}, '\n', {}, ['get', 'time'], { 'font-scale': .84, 'text-font': ['literal', ['Medium', 'Gabarito']] }, ['get', 'rain'], { 'font-scale': .84, 'text-font': ['literal', ['Medium', 'Gabarito']] }], 'text-font': ['Bold', 'Gabarito'], 'text-size': ['case', ['get', 'end'], 17, 14.5], 'text-line-height': 1.12, 'text-variable-anchor-offset': ['case', ['get', 'start'], FIRST, ['get', 'edge'], EDGE, ['get', 'end'], LAST, AROUND], 'text-justify': 'auto', 'symbol-sort-key': ['get', 'order'], 'text-padding': 3 }, paint: { 'text-color': INK, 'text-halo-color': '#fffffff2', 'text-halo-width': 2 } },
+      // The signs are buttons over the map: this keeps the names away from them
+      { id: 'room', type: 'symbol', source: 'room', layout: { 'icon-image': ['get', 'size'], 'icon-anchor': ['get', 'anchor'], 'icon-offset': ['get', 'offset'], 'icon-allow-overlap': true } },
+    ],
+  }
+}
+
+const OWN = [['trip', 'line-opacity', 1], ['trip-edge', 'line-opacity', .95], ['after', 'line-opacity', 1], ['others', 'line-opacity', 1], ['others-edge', 'line-opacity', 1], ['block', 'line-opacity', 1],
+  ['stops', 'circle-opacity', 1], ['stops', 'circle-stroke-opacity', 1], ['towns', 'text-opacity', 1]]
+
+/** The forecast painted by municipality in a small picture, softened: the rain does not end in a straight limit. */
+function rainField(areas, forecast) {
+  const y = lat => Math.asinh(Math.tan(lat * Math.PI / 180)), [w, n] = FIELD[0], [e, s] = FIELD[2]
+  const TALL = Math.round(WIDE * (y(n) - y(s)) / ((e - w) * Math.PI / 180))
+  const sheet = (a, b) => Object.assign(document.createElement('canvas'), { width: a, height: b })
+  const flat = sheet(WIDE, TALL), tiny = sheet(46, Math.round(46 * TALL / WIDE)), final = sheet(WIDE, TALL)
+  const pen = flat.getContext('2d'), small = tiny.getContext('2d', { willReadFrequently: true }), last = final.getContext('2d')
+  const shapes = areas.map(a => {
+    const path = new Path2D()
+    for (const ring of a.rings) { ring.forEach(([lon, lat], i) => path[i ? 'lineTo' : 'moveTo']((lon - w) / (e - w) * WIDE, (y(n) - y(lat)) / (y(n) - y(s)) * TALL)); path.closePath() }
+    return { id: a.id, path }
+  })
+  let much = null, most = 0
+  const tone = (mm, night) => { // light rain already shows, and from 10 mm on it does not get darker
+    const list = night > .5 ? NIGHT : DAY, p = clamp(mm < 2.5 ? mm / 2.5 * .9 : .9 + (mm - 2.5) / 7.5 * 1.1, 0, 2), i = Math.min(1, Math.floor(p)), c = list[i].map((v, k) => mix(v, list[i + 1][k], p - i))
+    return `rgb(${c[0].toFixed(0)} ${c[1].toFixed(0)} ${c[2].toFixed(0)} / ${(c[3] * smooth(0, .12, mm)).toFixed(3)})`
+  }
+  return {
+    canvas: final,
+    /** true if something changed */
+    draw(at, night) {
+      const rain = forecast()
+      if (!rain) return false
+      pen.clearRect(0, 0, WIDE, TALL); most = 0
+      for (const s of shapes) {
+        const mm = hourly(rain.municipalities[s.id]?.rain_mm ?? [], rain.from, at, 20) ?? 0
+        if (mm <= 0) continue
+        most = Math.max(most, mm)
+        pen.fillStyle = pen.strokeStyle = tone(mm, night); pen.fill(s.path); pen.lineWidth = .7; pen.stroke(s.path)
+      }
+      small.clearRect(0, 0, tiny.width, tiny.height); last.clearRect(0, 0, WIDE, TALL)
+      small.imageSmoothingQuality = last.imageSmoothingQuality = 'high'
+      small.drawImage(flat, 0, 0, tiny.width, tiny.height); last.drawImage(tiny, 0, 0, WIDE, TALL)
+      much = most ? small.getImageData(0, 0, tiny.width, tiny.height).data : null
+      return true
+    },
+    get most() { return most },
+    /** How hard it rains, from 0 to 1, in a place given in parts of the picture. */
+    at(px, py) { if (!much || px < 0 || py < 0 || px >= 1 || py >= 1) return 0; return much[(Math.floor(py * tiny.height) * tiny.width + Math.floor(px * tiny.width)) * 4 + 3] / 255 },
+  }
+}
+
+/** Drops over the map, only where it rains. They are not a layer of the map, so the map can rest. */
+function drops(canvas) {
+  const pen = canvas.getContext('2d'), list = Array.from({ length: 150 }, () => ({ age: 9, wait: Math.random() * .6 }))
+  let W = 1, H = 1
+  return {
+    resize(w, h) { const r = Math.min(devicePixelRatio || 1, 2); W = w; H = h; canvas.width = w * r; canvas.height = h * r; pen.setTransform(r, 0, 0, r, 0, 0) },
+    clear() { pen.clearRect(0, 0, W, H) },
+    draw(dt, much) {
+      pen.clearRect(0, 0, W, H); pen.lineCap = 'round'; pen.lineWidth = 1.5
+      for (const d of list) {
+        d.age += dt
+        if (d.age > d.life + .2 || d.life == null) {
+          if ((d.wait -= dt) > 0) continue
+          const x = Math.random() * W, y = Math.random() * H, m = much(x, y)
+          if (Math.random() > m * 1.25) { d.wait = .03 + Math.random() * .1; d.life = null; continue }
+          Object.assign(d, { x, y, age: calm.matches ? Math.random() * .3 : 0, life: .34 + Math.random() * .16, long: 7 + m * 9, wait: 0 })
+        }
+        const t = d.age / d.life
+        if (t < 1) { // it falls
+          const y = d.y + (t - 1) * 46, a = Math.min(1, t * 4) * .9
+          pen.strokeStyle = `rgb(255 255 255 / ${a.toFixed(2)})`; pen.beginPath(); pen.moveTo(d.x + (1 - t) * 9, y); pen.lineTo(d.x + (1 - t) * 9 + d.long * .2, y - d.long); pen.stroke()
+        } else { // and touches the ground
+          const s = (d.age - d.life) / .2
+          pen.strokeStyle = `rgb(255 255 255 / ${((1 - s) * .8).toFixed(2)})`; pen.beginPath(); pen.ellipse(d.x, d.y, 1 + s * 5, .5 + s * 2.4, 0, 0, 7); pen.stroke()
+        }
+      }
+    },
+  }
+}
+
+export async function createMap({ box, places, room, forecast, onplace, onway, onsign, onkm, onlabel, ontip }) {
+  if (!document.querySelector('link[data-map]')) document.head.append(el('link', { rel: 'stylesheet', href: new URL('vendor/maplibre/maplibre-gl.css', import.meta.url).href, 'data-map': '' }))
+  const [network, { areas }] = await Promise.all([api('/network'), api('/municipalities'), document.fonts.load('700 16px Gabarito').catch(() => {})])
+  const field = rainField(areas, forecast), wet = el('canvas', { class: 'drops', 'aria-hidden': 'true' }), falling = drops(wet), holder = el('div', { class: 'tiles' })
+  put(box, holder, wet)
+  let way = null, trip = null, board = null, leaving = 0, km = 0, night = 0, marks = [], shown = { rain: true, clouds: false, floods: false, alone: false }
+
+  const map = new maplibregl.Map({
+    container: holder, style: style(field.canvas), bounds: corners(null, true), fitBoundsOptions: { padding: room() }, minZoom: 5, maxZoom: 14, attributionControl: false,
+    pixelRatio: Math.min(devicePixelRatio || 1, 2), maxTileCacheZoomLevels: 2, fadeDuration: 0, renderWorldCopies: false, dragRotate: false, pitchWithRotate: false, touchPitch: false,
+    locale: { 'Map.Title': 'Mapa de Chiapas', 'AttributionControl.ToggleAttribution': 'Fuentes del mapa' },
+  })
+  map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation()
+  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: 'Carreteras y límites: INEGI. Relieve: Terrain Tiles, INEGI. Agua: © OpenStreetMap. Lluvia: SMN' }), 'bottom-left')
+  await new Promise((done, fail) => { map.once('load', done); map.once('webglcontextlost', () => fail(new Error('webgl'))); setTimeout(() => fail(new Error('timeout')), 9000) })
+  box.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show')
+  for (const [name, w, h] of [['sign', 48, 62], ['told', 38, 38], ['pill', 112, 42], ['van', 62, 44]]) map.addImage(name, new ImageData(w, h))
+  map.getSource('roads').setData(many(network.sections.map(s => line(s.line))))
+  map.getSource('floods').setData(many(network.floods.map((f, i) => spot(f.point, { i }))))
+  map.getSource('alone').setData(many(network.alone.map((a, i) => line(a.line, { i }))))
+
+  // ---- The hour: rain, night and the lights of the towns
+
+  const moment = () => leaving + (way ? minuteAt(way, km) * 60 : 0)
+  let painted = null, dirty = 0
+  function paint() {
+    dirty = 0
+    const at = moment(), h = sunAt(at).height, dark = smooth(-1, -10, h), dusk = smooth(12, 1, h) * (1 - dark)
+    if (painted === null || Math.abs(at - painted) > 100 || Math.abs(dark - night) > .02) {
+      const flip = painted === null || (dark > .5) !== (night > .5)
+      painted = at; night = dark
+      if (shown.rain && field.draw(at, dark)) { const s = map.getSource('rain'); s.play(); s.pause() }
+      const cover = shown.clouds ? 0 : 1
+      map.setPaintProperty('night', 'background-color', dusk > dark ? '#e8702a' : '#04242d')
+      map.setPaintProperty('night', 'background-opacity', cover * Math.max(dark * .78, dusk * .13))
+      map.setPaintProperty('lights', 'circle-opacity', cover * dark * .95)
+      map.setPaintProperty('roads', 'line-opacity', .92 - .5 * dark * cover)
+      if (flip) {
+        const deep = dark > .5 && cover
+        for (const id of ['names', 'towns']) { map.setPaintProperty(id, 'text-color', deep ? '#fff' : INK); map.setPaintProperty(id, 'text-halo-color', deep ? '#062a30e6' : '#fffffff0') }
+      }
+      keep()
+    }
+    onlabel?.({ at, most: field.most })
+  }
+  const soon = () => { dirty ||= requestAnimationFrame(paint) }
+  let tight = null, asked = 0, far = false
+  function hours(at) { // names of the towns with the hour you go by
+    if (!way) return
+    asked = at
+    const rows = passing(way, at), end = rows.length - 1
+    // Where every town will be when the camera arrives: beside the edge its name goes under the point
+    tight = fit(rows.map(s => [s.lon, s.lat]), holder.clientWidth, holder.clientHeight, room(far), corners(trip, far)).map(([x]) => x > holder.clientWidth - 112)
+    map.getSource('stops').setData(many(rows.map((s, i) => { const level = s.air ? strength(s.air.mm) : 0; return spot([s.lon, s.lat], { name: s.name, time: hour(i === end ? at + way.minutes * 60 : s.at), rain: level ? '\n' + RAIN[level] : '', end: i === 0 || i === end, start: i === 0, edge: Boolean(tight?.[i]), order: i === 0 || i === end ? 0 : 5 - level - Math.log10(1 + s.people) / 10 }) })))
+  }
+
+  // ---- The drops: they move by themselves, and rest with the page
+
+  let raf = 0, before = 0, away = true, touched = performance.now(), frame = null
+  const where = () => { const a = map.unproject([0, 0]), b = map.unproject([holder.clientWidth, holder.clientHeight]), y = lat => Math.asinh(Math.tan(lat * Math.PI / 180)), [w, n] = FIELD[0], [e, s] = FIELD[2]; frame = { x: (a.lng - w) / (e - w), dx: (b.lng - a.lng) / (e - w) / holder.clientWidth, y: (y(n) - y(a.lat)) / (y(n) - y(s)), dy: (y(a.lat) - y(b.lat)) / (y(n) - y(s)) / holder.clientHeight } }
+  function fall(now) {
+    raf = 0
+    const dt = Math.min(.05, (now - before) / 1000); before = now
+    if (away || !shown.rain || !field.most || now - touched > 60000) return falling.clear()
+    if (!frame) where()
+    falling.draw(dt, (x, y) => field.at(frame.x + x * frame.dx, frame.y + y * frame.dy))
+    if (!calm.matches) raf = requestAnimationFrame(fall)
+  }
+  function keep() { if (!raf && !away) { before = performance.now(); raf = requestAnimationFrame(fall) } }
+  map.on('move', () => { frame = null; card() })
+  const touch = () => { touched = performance.now(); keep() }
+
+  // ---- The van, which can also be dragged from here
+
+  const small = el('canvas', { width: 132, height: 84 }), bubble = el('div', { class: 'here', hidden: true })
+  const van = el('div', { class: 'van', role: 'img', 'aria-label': 'Tu lugar en el camino' }, small, bubble)
+  function wash(dark) { const pen = small.getContext('2d'); pen.setTransform(1, 0, 0, 1, 0, 0); pen.clearRect(0, 0, 132, 84); pen.fillStyle = 'rgb(6 33 31 / .28)'; pen.beginPath(); pen.ellipse(60, 70, 44, 6, 0, 0, 7); pen.fill(); drawCar(pen, parked(() => 70, 60, 27), 27, dark) }
+  wash(0)
+  const carrier = new maplibregl.Marker({ element: van, anchor: 'bottom', offset: [0, 5] }).setLngLat([-93.1, 16.75])
+  let lit = false, west = false, track = null
+  function card() {
+    if (bubble.hidden) return
+    const p = map.project(carrier.getLngLat()), half = bubble.offsetWidth / 2
+    bubble.style.setProperty('--shift', `${(clamp(p.x, half + 10, holder.clientWidth - half - 10) - p.x).toFixed(1)}px`)
+    bubble.classList.toggle('below', p.y - 48 - bubble.offsetHeight < room(true).top - 30)
+  }
+  function here(at, on) {
+    km = at.km
+    if (!way) return
+    const p = pointAt(way, km), next = pointAt(way, Math.min(way.long, km + way.long * .012)), d = next[0] - p[0]
+    if (Math.abs(d) > .0004 && (d < 0) !== west) { west = d < 0; small.style.scale = west ? '-1 1' : '1 1' }
+    carrier.setLngLat(p)
+    if (on) {
+      const level = at.air ? strength(at.air.mm) : 0, time = shortHour(Math.round(at.at / 300) * 300)
+      put(bubble, el('b', {}, at.close ? at.stop.name : `Cerca de ${at.stop.name}`), el('span', {}, at.air ? `${dot(time)} ${RAIN[level]}` : time))
+    }
+    bubble.hidden = !on
+    card(); soon()
+    if ((night > .5) !== lit) { lit = night > .5; wash(lit ? 1 : 0) }
+  }
+  for (const type of ['mousedown', 'touchstart']) van.addEventListener(type, e => e.stopPropagation(), { passive: true })
+  van.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button) return
+    van.setPointerCapture(e.pointerId); van.classList.add('held')
+    const rect = holder.getBoundingClientRect(), steps = 240
+    track = Array.from({ length: steps + 1 }, (_, i) => { const p = map.project(pointAt(way, way.long * i / steps)); return [p.x, p.y] })
+    let at = Math.round(km / way.long * steps)
+    const move = e => { // the closest point of the road, without jumping to the other side of a curve
+      const x = e.clientX - rect.left, y = e.clientY - rect.top + 14, look = (a, b) => { let best = at, least = Infinity; for (let i = Math.max(0, a); i <= Math.min(steps, b); i++) { const d = Math.hypot(track[i][0] - x, track[i][1] - y); if (d < least) { least = d; best = i } } return [best, least] }
+      let [best, least] = look(at - 26, at + 26)
+      if (least > 70) [best] = look(0, steps)
+      if (best !== at) { at = best; onkm(way.long * at / steps) }
+    }
+    const end = () => { van.classList.remove('held'); van.removeEventListener('pointermove', move); onkm(null) }
+    van.addEventListener('pointermove', move); van.addEventListener('pointerup', end, { once: true }); van.addEventListener('pointercancel', end, { once: true })
+  })
+
+  // ---- The trip
+
+  function show(next, itsTrip, fresh) {
+    way = next; trip = itsTrip; board = fresh; km = 0
+    const events = way.events.map(id => board.events.find(e => e.event === id)).filter(Boolean), shut = way.shut ?? null
+    const at = shut == null ? way.line.length : way.at.findIndex(k => k > shut)
+    map.getSource('trip').setData(many(shut == null ? [line(way.line, { after: false })] : [line([...way.line.slice(0, at), pointAt(way, shut)], { after: false }), line([pointAt(way, shut), ...way.line.slice(at)], { after: true })]))
+    map.getSource('others').setData(many(trip.ways.filter(w => w !== way).map(w => line(w.line, { i: trip.ways.indexOf(w) }))))
+    map.getSource('block').setData(many(board.events.flatMap(e => e.lines.map(l => line(l, { state: e.state })))))
+    const near = new Set(way.stops.map(s => s.name))
+    map.getSource('places').setData(many(places.map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
+    const rest = ['!', ['in', ['get', 'name'], ['literal', [...near]]]]
+    map.setFilter('places', rest); map.setFilter('names', ['all', rest, SOME])
+    marks.forEach(m => m.remove())
+    marks = [
+      ...board.events.map(e => new maplibregl.Marker({ element: el('div', { class: 'mark' }, el('button', { type: 'button', class: `sign ${e.state}`, 'aria-label': `${STATE[e.state]}: ${e.where}`, onclick: ev => { ev.stopPropagation(); events.includes(e) ? onsign(e) : tip(centre(e), STATE[e.state], [e.where], [link(e.url, e.source), `, ${when(e.published_at, board.now)}`]) } }, el('span', {}, icon(e.state, 20)))), anchor: 'center' }).setLngLat(centre(e))),
+      ...board.reports.map(r => new maplibregl.Marker({ element: el('button', { type: 'button', class: 'told', 'aria-label': `No oficial: ${r.text}, cerca de ${r.near}`, onclick: ev => { ev.stopPropagation(); tip(r.point, r.text, [`Cerca de ${r.near}. Lo cuentan ${people(r.people)}, ${ago(r.at, board.now)}.`], ['No es oficial.']) } }, icon('said', 17)), offset: [-24, -10] }).setLngLat(r.point)),
+      // The other ways can be taken from here
+      ...trip.ways.filter(w => w !== way).map(w => new maplibregl.Marker({ element: el('button', { type: 'button', class: `route ${w.kind}`, 'aria-label': `Ir ${w.name[0].toLowerCase() + w.name.slice(1)}, ${duration(w.minutes)}`, onclick: ev => { ev.stopPropagation(); onway(w) } }, w.kind === 'detour' || w.state === 'none' ? icon('sign', 16) : icon(w.state, 16), duration(w.minutes)) }).setLngLat(apart(w)[0])),
+    ]
+    pills = trip.ways.filter(w => w !== way).map((w, i) => ({ marker: marks[marks.length - trip.ways.length + 1 + i], spots: apart(w) }))
+    if (!away) marks.forEach(m => m.addTo(map))
+    carrier.setLngLat(way.line[0])
+    guard(); tip(null); painted = null; hours(leaving); soon()
+  }
+  /** The points of another way, starting with the farthest one from this way: the first that can be seen gets its time. */
+  function apart(other) {
+    const mine = Array.from({ length: 40 }, (_, i) => pointAt(way, way.long * i / 39)), some = Array.from({ length: 41 }, (_, i) => pointAt(other, other.long * (.1 + .8 * i / 40)))
+    return some.map(p => [Math.min(...mine.map(q => Math.hypot(p[0] - q[0], p[1] - q[1]))), p]).sort((a, b) => b[0] - a[0]).map(([, p]) => p)
+  }
+  let pills = [], guarded = ''
+  function settle() {
+    const free = room(), W = holder.clientWidth, H = holder.clientHeight
+    for (const { marker, spots } of pills) marker.setLngLat(spots.find(p => { const q = map.project(p); return q.x > 58 && q.x < W - 58 && q.y > free.top - 10 && q.y < H - free.bottom + 40 }) ?? spots[0])
+    guard()
+  }
+  /** Where a button is over the map no name is written. */
+  function guard() {
+    if (!way) return
+    const list = [...board.events.map(e => spot(centre(e), { size: 'sign', anchor: 'bottom', offset: [0, 0] })), spot(way.line[0], { size: 'van', anchor: 'bottom', offset: [0, 4] })]
+    if (!far) list.push(...board.reports.map(r => spot(r.point, { size: 'told', anchor: 'center', offset: [-24, -10] })), ...pills.map(p => spot(p.marker.getLngLat().toArray(), { size: 'pill', anchor: 'center', offset: [0, 0] })))
+    const key = JSON.stringify(list)
+    if (key !== guarded) { guarded = key; map.getSource('room').setData(many(list)) }
+  }
+  map.on('moveend', settle)
+  const centre = e => e.point ?? e.lines[e.lines.length >> 1].at(-1)
+  // What was touched is told in a card with a fixed place: a balloon would end under the buttons
+  const ring = new maplibregl.Marker({ element: el('div', { class: 'ring' }, el('i', {})) })
+  function tip(at, title, text, soft, i = -1) {
+    ring.remove()
+    map.setFilter('alone-pick', ['==', ['get', 'i'], i])
+    if (!at) return ontip?.(null)
+    if (i < 0) ring.setLngLat(at).addTo(map)
+    const card = ontip(el('b', {}, title), el('p', {}, ...text), soft && el('p', { class: 'soft' }, ...soft)), duration = calm.matches ? 0 : 480
+    // The card does not cover what it talks about
+    const all = (i < 0 ? [at] : network.alone[i].line).map(p => map.project(p)), y = Math.max(...all.map(p => p.y)), top = Math.min(...all.map(p => p.y)), free = room(true)
+    if (y < card.top - 20 && top > free.top - 20 || Math.min(...all.map(p => p.x)) > card.right + 20) return
+    if (y - top < card.top - free.top - 40) return map.panBy([0, y - card.top + 40], { duration })
+    map.fitBounds(network.alone[i].line.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds()), { padding: { ...free, bottom: holder.clientHeight - card.top + 24 }, duration, maxZoom: map.getZoom() })
+  }
+
+  const reach = (e, layers) => map.queryRenderedFeatures([[e.point.x - 13, e.point.y - 13], [e.point.x + 13, e.point.y + 13]], { layers: layers.filter(id => map.getLayoutProperty(id, 'visibility') !== 'none') })
+  const closest = (e, found) => found.map(f => { const p = map.project(f.geometry.coordinates); return [Math.hypot(p.x - e.point.x, p.y - e.point.y), f] }).sort((a, b) => a[0] - b[0])[0]?.[1]
+  map.on('click', e => {
+    const flood = closest(e, reach(e, ['floods'])), place = closest(e, reach(e, ['places']).concat(reach(e, ['names']))), alone = reach(e, ['alone']).sort((a, b) => b.properties.i - a.properties.i)[0], other = reach(e, ['others'])[0]
+    if (flood) { const f = network.floods[flood.properties.i]; return tip(f.point, 'Punto inundable', [`${f.water.replace('Arroyo S/N', 'Arroyo sin nombre')}, cerca de ${f.name}.`], ['Atlas Nacional de Riesgos, 2018. Dice dónde se ha inundado, no si hoy hay agua.']) }
+    if (alone) { const a = network.alone[alone.properties.i]; return tip(e.lngLat, a.paved ? 'Único camino pavimentado' : 'Único camino', [`${number(a.people)} personas de ${a.places} localidades (${a.names.slice(0, 3).join(', ')}) no tienen otro.`], ['Cálculo con el mapa de INEGI y el censo de 2020. No es un reporte de comunidades incomunicadas.'], alone.properties.i) }
+    if (place && place.properties.id !== trip?.id) return onplace(place.properties.id)
+    if (other) return onway(trip.ways[other.properties.i])
+    tip(null)
+  })
+  for (const id of ['places', 'names', 'others', 'floods', 'alone']) { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer' }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = '' }) }
+
+  // ---- Clouds from the satellite
+
+  let sky = null, playing = 0
+  async function clouds(on, say) {
+    clearInterval(playing)
+    if (!on) { sky?.frames.forEach((_, i) => map.setLayoutProperty('sky' + i, 'visibility', 'none')); return }
+    sky ??= await api('/sky').catch(() => null)
+    if (!sky?.frames.length) { sky = null; return say(null) }
+    sky.frames.forEach((time, i) => {
+      if (map.getSource('sky' + i)) return map.setLayoutProperty('sky' + i, 'visibility', 'visible')
+      map.addSource('sky' + i, { type: 'raster', tiles: [sky.tiles.replace('{time}', time)], tileSize: 256, maxzoom: sky.max_zoom, attribution: sky.credit })
+      map.addLayer({ id: 'sky' + i, type: 'raster', source: 'sky' + i, paint: { 'raster-opacity': 0, 'raster-opacity-transition': { duration: 260 }, 'raster-fade-duration': 0 } }, 'roads-edge')
+    })
+    const last = sky.frames.length - 1, turn = i => { sky.frames.forEach((_, k) => map.setPaintProperty('sky' + k, 'raster-opacity', k === i ? .84 : 0)); say(Date.parse(sky.frames[i]) / 1000, i, sky.frames.length) }
+    turn(last)
+    if (calm.matches) return
+    let i = -1, laps = 0 // three laps and it rests on the newest one
+    playing = setInterval(() => { i = i >= last ? (laps++, 0) : i + 1; turn(i); if (laps >= 2 && i === last) clearInterval(playing) }, 600)
+  }
+  /** What is painted: { rain, clouds, floods, alone } */
+  function layers(next, say) {
+    const before = shown
+    shown = { ...next }
+    for (const [id, on] of [['rain', shown.rain], ['floods', shown.floods], ['alone', shown.alone], ['alone-edge', shown.alone]]) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
+    if (before.clouds !== shown.clouds) clouds(shown.clouds, say)
+    tip(null); painted = null; soon(); touch()
+  }
+
+  return {
+    map, show, here, hours, layers, touch, tip,
+    hour(at) { leaving = at; soon() },
+    /** Fits the trip, or the whole state, in the free part of the window. */
+    frame(whole, ms = 900) {
+      for (const id of ['towns', 'stops']) map.setFilter(id, whole ? ['get', 'end'] : null)
+      box.classList.toggle('far', far = whole)
+      hours(asked)
+      map.fitBounds(corners(trip, whole), { padding: room(whole), duration: calm.matches ? 0 : ms, maxZoom: 13 })
+    },
+    near(point) { map.flyTo({ center: point, zoom: Math.max(11, map.getZoom()), padding: room(), duration: calm.matches ? 0 : 1300 }) },
+    zoom: by => map.easeTo({ zoom: map.getZoom() + by, duration: calm.matches ? 0 : 320 }),
+    project: points => points.map(p => { const q = map.project(p); return [q.x, q.y] }),
+    /** The road of the trip appears when the wire arrives, and leaves with it. */
+    reveal(on) {
+      away = !on; touched = performance.now()
+      for (const [id, what, much] of OWN) map.setPaintProperty(id, what, on ? much : 0) // hidden layers would have to be built again
+      if (on) { [...marks, carrier].forEach(m => m.addTo(map)); keep() } else { [...marks, carrier].forEach(m => m.remove()); tip(null); falling.clear() }
+    },
+    pause(on) { away = on; if (!on) touch(); else falling.clear() },
+    resize() { map.resize(); falling.resize(holder.clientWidth, holder.clientHeight); frame = null },
+    /** Resolves when what is needed has been painted. */
+    settled: () => map.loaded() && !map.isMoving() ? Promise.resolve() : new Promise(done => { map.once('idle', done); setTimeout(done, 1500) }),
+    label: () => ({ at: moment(), word: dayWord(moment(), board.now), most: field.most }),
+  }
+}

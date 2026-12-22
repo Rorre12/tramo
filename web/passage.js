@@ -1,0 +1,175 @@
+// From the landscape to the map and back. It is the same road: the profile bends like a wire until it lies on the map.
+import { dayWord, el, hour, icon, put, shape, shortHour } from './common.js'
+import { bend, calm, clamp, fit, inOut, smooth } from './motion.js'
+import { css, tones } from './sky.js'
+import { corners, pointAt, strength, sunAt } from './way.js'
+
+const STEPS = 160, SECONDS = 1.15
+const LAYERS = [
+  ['rain', 'rain', 'Lluvia', 'Pronóstico del SMN, por municipio y hora'],
+  ['clouds', 'satellite', 'Nubes', 'Fotos del satélite GOES-19'],
+  ['floods', 'water', 'Puntos inundables', 'Atlas Nacional de Riesgos, 2018'],
+  ['alone', 'no_way', 'Único camino', 'Donde no hay otra carretera pavimentada'],
+]
+
+export function createPassage({ scene, nodes, store, room, forecast, state, onchange, onplace, onway, onsign, onkm }) {
+  const { stage, land, box, flip, tools, legend, window: frame } = nodes
+  let map = null, loading = null, shown = false, landed = false, whole = false, part = 0, raf = 0, last = 0, wire = null, seen = 0, broken = false
+  let on = { rain: true, floods: false, alone: false, ...store.read('layers', {}), clouds: false }, open = false, sky = null, told = false
+
+  // ---- The button: a small window to the other view
+
+  function face() {
+    const { way, leaving } = state()
+    if (!way) return
+    const picture = shape('svg', { viewBox: '0 0 52 40', 'aria-hidden': 'true' })
+    if (!shown) {
+      const line = fit(Array.from({ length: 40 }, (_, i) => pointAt(way, way.long * i / 39)), 52, 40, { top: 8, bottom: 8, left: 10, right: 10 }).map(p => p.map(v => v.toFixed(1)).join(' ')).join('L')
+      picture.append(shape('rect', { width: 52, height: 40, fill: '#a9cfb4' }), shape('path', { d: 'M0 30Q14 22 26 31T52 26V40H0Z', fill: '#8dbfa2' }), shape('path', { d: 'M52 6Q38 14 30 9T10 3L0 9V0H52Z', fill: '#c4dfc3' }), shape('path', { d: 'M' + line, fill: 'none', stroke: '#fff', 'stroke-width': 5.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }), shape('path', { d: 'M' + line, fill: 'none', stroke: '#ffb429', 'stroke-width': 3, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }))
+    } else {
+      const c = tones(sunAt(leaving + way.minutes * 30)), n = way.relief.length - 1, line = way.relief.map(([, z], i) => `${(i / n * 52).toFixed(1)} ${(35 - z / 3000 * 27).toFixed(1)}`).join('L')
+      ;[[0, 12], [1, 9], [2, 9], [4, 10]].reduce((y, [row, tall]) => { picture.append(shape('rect', { y, width: 52, height: tall + 1, fill: css(c[row]) })); return y + tall }, 0)
+      picture.append(shape('path', { d: `M0 40L${line}L52 40Z`, fill: css(c[9]) }), shape('path', { d: 'M' + line, fill: 'none', stroke: '#ffb429', 'stroke-width': 2.4, 'stroke-linejoin': 'round' }))
+    }
+    put(flip, picture, el('span', {}, shown ? 'Paisaje' : 'Mapa'))
+    flip.setAttribute('aria-label', shown ? 'Ver el paisaje del viaje' : 'Ver el viaje en el mapa')
+  }
+
+  // ---- The wire. `part` goes from 0, the landscape, to 1, the map, and can turn back at any moment.
+
+  const road = () => { const { way } = state(); return Array.from({ length: STEPS + 1 }, (_, i) => pointAt(way, way.long * i / STEPS)) }
+  function aim() {
+    const { W, H } = scene.size, line = road()
+    if (map && !shown) wire = bend(scene.points(STEPS), map.project(line), W, H)
+    else if (map) { map.resize(); map.frame(whole, 0); wire = bend(scene.points(STEPS), map.project(line), W, H) }
+    else wire = bend(scene.points(STEPS), fit(line, W, H, room(whole), corners(state().trip, whole)), W, H)
+  }
+  function tick(now) {
+    raf = 0
+    const dt = Math.min(.05, (now - last) / 1000); last = now
+    part = clamp(part + (shown ? dt : -dt) / SECONDS, 0, 1)
+    seen = clamp(seen + (map && shown ? dt : -dt) / .32, 0, 1)
+    paint()
+    const done = shown ? part === 1 && seen === 1 : part === 0
+    if (done) finish(); else raf = requestAnimationFrame(tick)
+  }
+  function paint() {
+    const away = smooth(.08, .44, part)
+    scene.show.land = 1 - smooth(.05, .27, part); scene.show.line = part > 0 ? wire(inOut(clamp((part - .12) / .76, 0, 1))) : null
+    land.style.opacity = 1 - away; land.style.transform = away ? `translateY(${(26 * away).toFixed(1)}px)` : ''
+    box.style.opacity = away; box.style.setProperty('--seen', seen.toFixed(3)); box.style.visibility = part > 0 ? 'visible' : 'hidden'
+    document.body.style.setProperty('--part', smooth(0, .2, part).toFixed(3))
+    scene.wake()
+  }
+  function finish() {
+    landed = shown
+    if (shown) { map.reveal(true); setTimeout(() => { if (landed) { scene.show.line = null; stage.style.visibility = 'hidden' } }, calm.matches ? 0 : 200) } // the wire leaves when the road is there
+    else { scene.show.line = null; scene.show.land = 1; land.style.opacity = ''; land.style.transform = '' }
+    document.body.classList.toggle('on-map', shown)
+    onchange(shown, true)
+  }
+  const go = () => { if (!raf) { last = performance.now(); raf = requestAnimationFrame(tick) } }
+
+  function load() {
+    return loading ??= (async () => {
+      const { createMap } = await import('./map.js')
+      const fresh = await createMap({ box: nodes.tiles, places: state().places, room, forecast, onplace, onway, onsign, onkm, onlabel: words, ontip: tell })
+      const { way, trip, board, leaving } = state()
+      fresh.resize(); fresh.hour(leaving); fresh.show(way, trip, board); fresh.here(scene.here(), false); fresh.reveal(false); fresh.layers(on, cloudy); fresh.frame(whole, 0)
+      await fresh.settled()
+      map = fresh
+      return fresh
+    })().catch(error => { console.warn('map', error); loading = null; broken = true; throw error })
+  }
+
+  async function show(next, { all = false, quick = false, history: write = true } = {}) {
+    if (next === shown) { if (next && all !== whole) { whole = all; map?.frame(whole); buttons() } return }
+    whole = all; open = false
+    if (!next && map) map.reveal(false)
+    if (!next || map) { const was = shown; shown = next; aim(); shown = was }
+    else if (!wire || part === 0) { shown = true; aim() }
+    shown = next; landed = false; broken = false
+    stage.style.visibility = ''
+    if (write) { const url = '#' + state().trip.id + (next ? '/mapa' : ''); next ? history.pushState({ map: true }, '', url) : history.state?.map ? history.back() : history.replaceState(null, '', url) }
+    onchange(shown, false); face(); buttons()
+    if (calm.matches || quick) {
+      if (next) { try { await load() } catch { return fail() } }
+      part = next ? 1 : 0; seen = part; paint(); finish()
+      return
+    }
+    go()
+    if (next) load().then(() => { words(map.label()) }, fail)
+  }
+  function fail() {
+    if (!shown) return
+    show(false)
+    put(legend, el('b', {}, 'El mapa no pudo abrir aquí')); legend.className = 'legend sorry'; delete legend.dataset.key; setTimeout(() => { legend.classList.remove('sorry') }, 5000)
+  }
+
+  // ---- What is written over the map: which hour it shows, and the layers
+
+  function words(now) {
+    if (on.clouds || told || !now) return
+    const { board } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = `${/Hoy|Mañana/.test(day) ? day.toLowerCase() : 'el ' + day.toLowerCase()} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + Boolean(now.most) + on.rain
+    if (legend.dataset.key === key) return
+    legend.dataset.key = key; legend.className = 'legend'
+    if (!on.rain) return put(legend, el('b', {}, text[0].toUpperCase() + text.slice(1)))
+    const level = strength(now.most)
+    put(legend, el('b', {}, `Lluvia ${text}`), now.most ? el('span', { class: 'scale' }, el('i', { class: 'r1' }), 'ligera', el('i', { class: 'r2' }), 'moderada', level > 2 ? [el('i', { class: 'r3' }), 'fuerte'] : null) : el('span', {}, 'Nada en el pronóstico del estado'))
+  }
+  function cloudy(at, i, all) {
+    sky = [at, i, all]
+    if (told) return
+    delete legend.dataset.key; legend.className = 'legend'
+    put(legend, el('b', {}, at ? `Nubes, ${hour(at)}` : 'La NASA no respondió'), el('span', {}, at ? 'Foto del satélite. No dice si el camino está abierto.' : 'Intenta en un minuto.'), at ? el('span', { class: 'frames' }, ...Array.from({ length: all }, (_, k) => el('i', { class: k === i ? 'on' : '' }))) : null)
+  }
+  /** What was touched on the map, in the place of the legend. Returns where the card is, so that it does not cover it. */
+  function tell(...content) {
+    const was = told
+    told = Boolean(content[0])
+    if (told) {
+      delete legend.dataset.key; legend.className = 'legend told-card'
+      put(legend, el('button', { type: 'button', class: 'x', 'aria-label': 'Cerrar', onclick: () => map.tip(null) }, icon('close', 18)), ...content)
+      if (!calm.matches) legend.animate([{ opacity: .3, transform: 'translateY(10px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.9,.3,1)' })
+      const card = legend.getBoundingClientRect(), all = frame.getBoundingClientRect()
+      return { top: card.top - all.top, right: card.right - all.left }
+    }
+    if (was) { delete legend.dataset.key; on.clouds && sky ? cloudy(...sky) : words(map?.label()) }
+  }
+  function choose(key, value) {
+    on = { ...on, [key]: value }
+    if (value && key === 'clouds') on.rain = false // one is the sky of now and the other one is a forecast
+    if (value && key === 'rain') on.clouds = false
+    store.write('layers', on)
+    delete legend.dataset.key
+    map?.layers(on, cloudy)
+    if (!on.clouds && map) words(map.label())
+    buttons()
+  }
+  function buttons() {
+    const menu = !open ? null : el('div', { class: 'menu', role: 'group', 'aria-label': 'Qué ver en el mapa' }, ...LAYERS.map(([key, name, title, text]) => el('button', { type: 'button', role: 'switch', 'aria-checked': String(on[key]), 'data-key': key, onclick: () => { choose(key, !on[key]); tools.querySelector(`[data-key=${key}]`)?.focus({ preventScroll: true }) } }, icon(name, 22), el('span', {}, el('b', {}, title), text), el('i', {}))))
+    const fresh = open && !tools.querySelector('.menu')
+    put(tools, menu,
+      el('button', { type: 'button', class: 'round', 'aria-expanded': String(open), 'aria-label': 'Qué ver en el mapa', onclick: () => { open = !open; buttons(); tools.querySelector(open ? '.menu button' : '.round')?.focus({ preventScroll: true }) } }, icon(open ? 'close' : 'layers', 22)),
+      el('button', { type: 'button', class: 'round', 'aria-label': whole ? 'Ver solo tu viaje' : 'Ver todo Chiapas', onclick: () => { whole = !whole; map?.frame(whole); buttons() } }, icon(whole ? 'sign' : 'frame', 22)),
+      el('button', { type: 'button', class: 'round only-wide', 'aria-label': 'Acercar', onclick: () => map?.zoom(1) }, icon('plus', 22)), el('button', { type: 'button', class: 'round only-wide', 'aria-label': 'Alejar', onclick: () => map?.zoom(-1) }, icon('minus', 22)))
+    if (fresh && !calm.matches) tools.querySelector('.menu').animate([{ opacity: 0, transform: 'translateY(12px) scale(.94)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.9,.3,1)' })
+  }
+
+  flip.addEventListener('click', () => show(!shown))
+  new ResizeObserver(() => { box.style.setProperty('--legend', legend.offsetHeight + 'px') }).observe(legend)
+  for (const type of ['pointerenter', 'pointerdown', 'focus']) flip.addEventListener(type, () => { import('./map.js').catch(() => {}) }, { once: true })
+  addEventListener('popstate', () => { const wanted = Boolean(history.state?.map); if (wanted !== shown && !history.state?.picker) show(wanted, { history: false }) })
+  frame.addEventListener('pointerdown', () => map?.touch(), { passive: true })
+  document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !shown) return; if (open) { open = false; buttons(); tools.querySelector('.round').focus() } else if (told) map.tip(null) })
+
+  return {
+    show, face,
+    get shown() { return shown }, get landed() { return landed }, get map() { return map },
+    /** Another way or another place while the map is open. */
+    way({ way, trip, board, leaving }) { whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown) map.frame(false, 1200) },
+    hour(at) { if (told) map.tip(null); map?.hour(at) },
+    resize() { if (!map) return; map.resize(); if (shown) map.frame(whole, 0) },
+    pause(value) { if (map && shown) map.pause(value) },
+  }
+}

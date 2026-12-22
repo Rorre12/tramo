@@ -1,0 +1,128 @@
+// A way to a place, measured in kilometres from Tuxtla, and what is found along it: heights, towns, sun and rain.
+import { clamp, mix, smooth } from './motion.js'
+
+const RAD = Math.PI / 180
+const HOUR = 3600
+export const AHEAD = 72
+
+const apart = ([x1, y1], [x2, y2]) => Math.hypot((x2 - x1) * RAD * Math.cos((y1 + y2) / 2 * RAD), (y2 - y1) * RAD) * 6371
+
+/** Prepares a way of /api/trips so that everything can be asked by kilometre. */
+export function prepare(way) {
+  let km = 0
+  const raw = way.line.map((p, i) => i ? (km += apart(way.line[i - 1], p)) : 0)
+  way.long = way.relief.at(-1)[0]
+  way.at = raw.map(k => k * way.long / (km || 1))
+  way.stops.forEach((s, i) => Object.assign(s, { i, weather: way.weather.stops[i] }))
+  way.stops.at(-1).km = way.long
+  for (const s of way.stops) if (s.weather) s.weather.cover = s.weather.sky.map(cover)
+  const from = way.stops.map(s => s.weather?.wind_from.find(d => d != null)).filter(d => d != null)
+  way.breeze = from.length ? (from[from.length >> 1] + 180) * RAD : 0 // where the wind goes
+  way.top = way.relief.reduce((a, b) => b[1] > a[1] ? b : a)
+  return way
+}
+
+/** Reads a sorted list of rows between two of them. */
+export function between(rows, x, key = 0, value = 1) {
+  let low = 0, high = rows.length - 1
+  if (x <= rows[0][key]) return rows[0][value]
+  if (x >= rows[high][key]) return rows[high][value]
+  while (high - low > 1) { const half = (low + high) >> 1; rows[half][key] <= x ? low = half : high = half }
+  const a = rows[low], b = rows[high]
+  return mix(a[value], b[value], (x - a[key]) / (b[key] - a[key] || 1))
+}
+export const heightAt = (way, km) => between(way.relief, km)
+export const minuteAt = (way, km) => between(way.stops, km, 'km', 'minutes')
+export const nearest = (way, km) => way.stops.reduce((a, b) => Math.abs(b.km - km) < Math.abs(a.km - km) ? b : a)
+
+export function pointAt(way, km) {
+  let low = 0, high = way.at.length - 1
+  while (high - low > 1) { const half = (low + high) >> 1; way.at[half] <= km ? low = half : high = half }
+  const t = clamp((km - way.at[low]) / (way.at[high] - way.at[low] || 1), 0, 1)
+  return way.line[low].map((v, i) => mix(v, way.line[high][i], t))
+}
+export function kmOf(way, point) {
+  let best = 0, least = Infinity
+  way.line.forEach((p, i) => { const d = apart(p, point); if (d < least) { least = d; best = i } })
+  return way.at[best]
+}
+/** The corners of what the map has to show: the whole state, or all the ways of a trip. */
+export function corners(trip, whole) {
+  if (whole) return [[-94.14, 14.53], [-90.37, 17.99]]
+  const all = trip.ways.flatMap(w => w.line), x = all.map(p => p[0]), y = all.map(p => p[1])
+  return [[Math.min(...x), Math.min(...y)], [Math.max(...x), Math.max(...y)]]
+}
+/** Where a notice is on this way, or null if it is on another road. */
+export function kmOfEvent(way, event) {
+  const line = event.lines[event.lines.length >> 1], point = event.point ?? line[line.length >> 1], km = kmOf(way, point)
+  return apart(pointAt(way, km), point) < 1.5 ? km : null
+}
+
+// ---- Forecast. Every hour of the SMN is a value for that whole hour: the drawing only softens the change.
+
+const COVER = [[/despejado/i, 0], [/poco/i, .3], [/medio/i, .58], [/tormenta|lluvia|llov/i, 1], [/nublado|cubierto/i, .92]]
+const cover = sky => sky == null ? null : COVER.find(([word]) => word.test(sky))?.[1] ?? .5
+
+/** The value of an hourly list at a moment. blend: minutes over which one hour turns into the next. */
+export function hourly(list, from, at, blend = 12) {
+  const h = (at - from) / HOUR, i = Math.floor(h), here = list[i]
+  if (here == null) return null
+  const part = (h - i) * 60, next = list[i + 1], before = list[i - 1]
+  if (part > 60 - blend && next != null) return mix(here, next, smooth(60 - blend, 60 + blend, part))
+  if (part < blend && before != null) return mix(before, here, smooth(-blend, blend, part))
+  return here
+}
+/** What the forecast says for a town at a moment, exactly as published. */
+export function hourOf(way, stop, at) {
+  const i = Math.floor((at - way.weather.from) / HOUR), w = stop.weather
+  if (!w || w.rain_chance[i] == null) return null
+  return { chance: w.rain_chance[i], mm: w.rain_mm[i], temp: w.temp[i], sky: w.sky[i], wind: w.wind[i], from: w.wind_from[i], humidity: w.humidity[i] }
+}
+/** The same for drawing: it changes little by little, with the hour and with the road. */
+export function airAt(way, km, at) {
+  const s = way.stops
+  let i = s.findIndex(p => p.km >= km)
+  i = i < 0 ? s.length - 1 : Math.max(1, i)
+  const a = s[i - 1], b = s[i], t = clamp((km - a.km) / (b.km - a.km || 1), 0, 1)
+  const read = field => {
+    const get = p => { const list = p.weather?.[field]; return list ? hourly(list, way.weather.from, at) : null }
+    const x = get(a), y = get(b)
+    return x == null ? y : y == null ? x : mix(x, y, t)
+  }
+  return { mm: read('rain_mm'), chance: read('rain_chance'), cover: read('cover'), humidity: read('humidity'), wind: read('wind') }
+}
+/** Every town with the moment you go by and what the forecast says for that hour. */
+export const passing = (way, leaving) => way.stops.map(s => {
+  const at = leaving + s.minutes * 60
+  return { ...s, at, air: hourOf(way, s, at) }
+})
+
+/** The World Meteorological Organization calls it heavy from 10 mm in an hour and moderate from 2.5. */
+export const strength = mm => mm >= 10 ? 3 : mm >= 2.5 ? 2 : mm > 0 ? 1 : 0
+export const RAIN = ['Sin lluvia', 'Lluvia ligera', 'Lluvia moderada', 'Lluvia fuerte']
+
+// ---- Sun and moon
+
+/** Sunrise and sunset (NOAA's formula, a couple of minutes off at most). */
+export function sun(seconds, lat = 16.9, lon = -93.1) {
+  const midnight = Math.floor((seconds - 6 * HOUR) / 86400) * 86400 + 6 * HOUR
+  const day = Math.floor((midnight - Date.UTC(new Date(seconds * 1000).getUTCFullYear(), 0, 0) / 1000) / 86400)
+  const g = 2 * Math.PI / 365 * (day - 1)
+  const eq = 229.18 * (.000075 + .001868 * Math.cos(g) - .032077 * Math.sin(g) - .014615 * Math.cos(2 * g) - .040849 * Math.sin(2 * g))
+  const d = .006918 - .399912 * Math.cos(g) + .070257 * Math.sin(g) - .006758 * Math.cos(2 * g) + .000907 * Math.sin(2 * g)
+  const half = Math.acos(Math.cos(90.833 * RAD) / (Math.cos(lat * RAD) * Math.cos(d)) - Math.tan(lat * RAD) * Math.tan(d)) / RAD
+  const noon = midnight + (720 - 4 * lon - eq - 360) * 60
+  return { rise: noon - half * 240, set: noon + half * 240, noon, tilt: d }
+}
+let known = { day: null }
+/** Height of the sun over the horizon, in degrees, and whether the day is still rising. */
+export function sunAt(seconds, lat = 16.9) {
+  const day = Math.floor((seconds - 6 * HOUR) / 86400)
+  if (known.day !== day) known = { day, ...sun(seconds, lat) }
+  const angle = (seconds - known.noon) / 240 * RAD
+  const e = Math.asin(Math.sin(lat * RAD) * Math.sin(known.tilt) + Math.cos(lat * RAD) * Math.cos(known.tilt) * Math.cos(angle)) / RAD
+  return { height: e, morning: angle < 0, rise: known.rise, set: known.set }
+}
+export const isDark = seconds => { const s = sunAt(seconds); return seconds < s.rise - 1200 || seconds > s.set + 1200 }
+/** Age of the moon from 0 to 1: 0 is new and .5 is full. */
+export const moonAge = seconds => ((seconds - 947182440) / 86400 / 29.530588853 % 1 + 1) % 1
