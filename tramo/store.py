@@ -1,0 +1,136 @@
+"""Notices, drafts and subscriptions, in SQLite.
+
+A notice is never edited: a change in the same event ("closed", then "one lane")
+is a new notice with the same `event`, so the history stays visible.
+"""
+import json
+import sqlite3
+import threading
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS notices (
+    id INTEGER PRIMARY KEY, event INTEGER, section TEXT NOT NULL, km_from REAL, km_to REAL,
+    status TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
+    published_at REAL NOT NULL, expires_at REAL NOT NULL, confirmed_at REAL NOT NULL,
+    withdrawn INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS drafts (
+    id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
+    title TEXT NOT NULL, text TEXT NOT NULL, published_at REAL NOT NULL,
+    suggestion TEXT NOT NULL DEFAULT '{}', open INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS subscriptions (
+    chat INTEGER NOT NULL, trip TEXT NOT NULL, PRIMARY KEY (chat, trip));
+CREATE TABLE IF NOT EXISTS deliveries (
+    notice INTEGER NOT NULL, chat INTEGER NOT NULL, result TEXT NOT NULL, PRIMARY KEY (notice, chat));
+"""
+
+
+class Store:
+    def __init__(self, path):
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        with self._lock:
+            self._db.executescript(SCHEMA)
+
+    def clear_notices(self):
+        """Start a replay from zero, keeping the subscriptions."""
+        with self._lock, self._db:
+            for table in ("notices", "drafts", "deliveries"):
+                self._db.execute(f"DELETE FROM {table}")
+
+    def close(self):
+        with self._lock:
+            self._db.close()
+
+    def _read(self, sql, *values):
+        with self._lock:
+            return [dict(row) for row in self._db.execute(sql, values)]
+
+    def _write(self, sql, *values):
+        with self._lock, self._db:
+            return self._db.execute(sql, values)
+
+    # Notices
+
+    def add_notice(self, notice, event=None):
+        with self._lock, self._db:
+            columns = ("section", "km_from", "km_to", "status", "text", "source", "url",
+                       "published_at", "expires_at", "confirmed_at")
+            new = self._db.execute(
+                f"INSERT INTO notices (event, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})",
+                (event, *(notice[c] for c in columns))).lastrowid
+            if event is None:
+                self._db.execute("UPDATE notices SET event = id WHERE id = ?", (new,))
+        return self.notice(new)
+
+    def notice(self, notice_id):
+        return next(iter(self._read("SELECT * FROM notices WHERE id = ?", notice_id)), None)
+
+    def withdraw(self, notice_id):
+        self._write("UPDATE notices SET withdrawn = 1 WHERE id = ?", notice_id)
+
+    def events(self):
+        """Notices of each event, newest first: [[latest, ..., first], ...]."""
+        events = {}
+        for row in self._read("SELECT * FROM notices WHERE NOT withdrawn "
+                              "ORDER BY published_at DESC, id DESC"):
+            events.setdefault(row["event"], []).append(row)
+        return list(events.values())
+
+    # Drafts: what the readers found, waiting for the editor
+
+    def add_draft(self, key, source, url, title, text, published_at, suggestion=None):
+        self._write("INSERT OR IGNORE INTO drafts (key, source, url, title, text, published_at, suggestion) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    key, source, url, title, text, published_at, json.dumps(suggestion or {}))
+
+    def has_draft(self, key):
+        return bool(self._read("SELECT 1 FROM drafts WHERE key = ?", key))
+
+    def open_drafts(self):
+        rows = self._read("SELECT * FROM drafts WHERE open ORDER BY published_at DESC")
+        return [{**row, "suggestion": json.loads(row["suggestion"])} for row in rows]
+
+    def close_draft(self, draft_id):
+        self._write("UPDATE drafts SET open = 0 WHERE id = ?", draft_id)
+
+    # Subscriptions
+
+    def toggle(self, chat, trip):
+        if self._write("DELETE FROM subscriptions WHERE chat = ? AND trip = ?", chat, trip).rowcount:
+            return False
+        self._write("INSERT INTO subscriptions VALUES (?, ?)", chat, trip)
+        return True
+
+    def trips_of(self, chat):
+        return {row["trip"] for row in self._read("SELECT trip FROM subscriptions WHERE chat = ?", chat)}
+
+    def subscribers(self, trips):
+        marks = ", ".join("?" * len(trips))
+        return [row["chat"] for row in self._read(
+            f"SELECT DISTINCT chat FROM subscriptions WHERE trip IN ({marks})", *trips)]
+
+    def forget(self, chat):
+        """Delete everything known about a person."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM subscriptions WHERE chat = ?", (chat,))
+            self._db.execute("DELETE FROM deliveries WHERE chat = ?", (chat,))
+
+    def claim_delivery(self, notice_id, chat):
+        """True only the first time, so nobody gets the same notice twice."""
+        return bool(self._write("INSERT OR IGNORE INTO deliveries VALUES (?, ?, 'sending')",
+                                notice_id, chat).rowcount)
+
+    def delivery_result(self, notice_id, chat, result):
+        self._write("UPDATE deliveries SET result = ? WHERE notice = ? AND chat = ?", result, notice_id, chat)
+
+    def reached(self, notice_id):
+        """Who received a notice."""
+        return [row["chat"] for row in self._read(
+            "SELECT chat FROM deliveries WHERE notice = ? AND result = 'sent'", notice_id)]
+
+    def delivery_counts(self):
+        counts = {}
+        for row in self._read("SELECT notice, result, COUNT(*) AS n FROM deliveries GROUP BY notice, result"):
+            counts.setdefault(row["notice"], {})[row["result"]] = row["n"]
+        return counts

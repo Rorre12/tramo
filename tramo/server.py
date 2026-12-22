@@ -1,0 +1,229 @@
+"""The web server: map, public API and editor panel.
+
+`python -m tramo.server` starts it; add `--replay` for the 8 December closure.
+"""
+import argparse
+import logging
+import mimetypes
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from tramo import replay as replay_day
+from tramo.bot import Bot
+from tramo.config import ROOT, Clock, setting
+from tramo.notices import SOURCES, STATUSES, Rejected, board, check, public
+from tramo.readers import Readers
+from tramo.store import Store
+from tramo.trips import Trips
+
+WEB = ROOT / "web"
+LOGIN_TRIES, LOGIN_WINDOW = 5, 60
+TILES = "https://tiles.openfreemap.org"
+CSP = (f"default-src 'self'; connect-src 'self' {TILES}; img-src 'self' data: blob: {TILES}; "
+       "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'")
+mimetypes.add_type("text/javascript", ".mjs")  # Windows may not know it
+
+
+class NoticeIn(BaseModel):
+    section: str
+    km_from: float | None = Field(None, ge=0, le=2000)
+    km_to: float | None = Field(None, ge=0, le=2000)
+    status: str
+    text: str = Field(max_length=400)
+    source: str
+    url: str = Field(max_length=500)
+    published_at: float
+    hours: float = Field(12, gt=0, le=72)
+    event: int | None = None   # the event this notice updates
+    draft: int | None = None   # the draft it comes from
+
+
+class Login(BaseModel):
+    password: str = Field(max_length=200)
+
+
+def create_app(store, password, replay=False, bot=None, readers=None, background=True,
+               use_telegram=True):
+    trips = Trips()
+    clock = Clock(replay_day.START) if replay else Clock()
+    bot = bot or Bot(store, trips, replay)
+    readers = readers or Readers(store, trips, clock)
+    sessions, failures = set(), []
+    if replay:
+        store.clear_notices()
+        replay_day.load(store, clock)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        if background:
+            jobs = [bot.run] if use_telegram and setting("TELEGRAM_BOT_TOKEN") else []
+            jobs += [] if replay else [readers.run]
+            for job in jobs:
+                threading.Thread(target=job, daemon=True).start()
+        yield
+        bot.stop()
+        readers.stop()
+
+    app = FastAPI(title="Tramo", version="0.2", lifespan=lifespan,
+                  description="Official road notices for four trips from Tuxtla Gutiérrez, Chiapas.")
+
+    def editor(tramo_editor: str = Cookie("")):
+        if tramo_editor not in sessions:
+            raise HTTPException(401, "Entra con tu contraseña.")
+
+    @app.middleware("http")
+    async def headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        if not request.url.path.startswith("/docs"):
+            response.headers["Content-Security-Policy"] = CSP
+        if request.url.path.startswith("/api/") or request.url.path in ("/", "/editor"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # Public
+
+    @app.get("/api/trips")
+    def get_trips():
+        return {"trips": trips.all, "credit": "INEGI, Red Nacional de Caminos 2026"}
+
+    @app.get("/api/board")
+    def get_board():
+        now = clock.now()
+        return {"now": now, "replay": replay, "sources": readers.status, **board(store, trips, now)}
+
+    @app.get("/api/notices")
+    def get_notices():
+        """Every published notice, newest first."""
+        now = clock.now()
+        rows = [n for history in store.events() for n in history]
+        rows.sort(key=lambda n: n["published_at"], reverse=True)
+        return {"now": now, "replay": replay, "notices": [public(n, trips, now) for n in rows]}
+
+    @app.get("/api/trips/{trip}/find")
+    def find(trip: str, q: str):
+        if trip not in trips.by_id:
+            raise HTTPException(404, "Ese viaje no existe.")
+        kms, places = trips.find(trip, q[:80])
+        return {"understood": kms, "places": places}
+
+    @app.get("/api/trips/{trip}/forecast")
+    def forecast(trip: str):
+        if trip not in trips.by_id:
+            raise HTTPException(404, "Ese viaje no existe.")
+        return {**readers.status["forecast"], "days": {
+            name: readers.days[name] for name in trips.by_id[trip]["municipalities"] if name in readers.days}}
+
+    # Editor
+
+    @app.post("/api/login")
+    def login(form: Login, response: Response):
+        now = time.monotonic()
+        failures[:] = [t for t in failures if now - t < LOGIN_WINDOW]
+        if len(failures) >= LOGIN_TRIES:
+            raise HTTPException(429, "Demasiados intentos. Espera un minuto.")
+        if not password or not secrets.compare_digest(form.password.encode(), password.encode()):
+            failures.append(now)
+            raise HTTPException(401, "Contraseña incorrecta.")
+        session = secrets.token_urlsafe(32)
+        sessions.add(session)
+        response.set_cookie("tramo_editor", session, httponly=True, samesite="strict", max_age=12 * 3600)
+        return {"ok": True}
+
+    @app.post("/api/logout")
+    def logout(response: Response, tramo_editor: str = Cookie("")):
+        sessions.discard(tramo_editor)
+        response.delete_cookie("tramo_editor")
+        return {"ok": True}
+
+    @app.get("/api/editor", dependencies=[Depends(editor)])
+    def editor_data():
+        return {"drafts": store.open_drafts(), "deliveries": store.delivery_counts(),
+                "sources": {key: name for key, (name, _) in SOURCES.items()}, "statuses": STATUSES,
+                "sections": [{"id": s["id"], "name": s["name"], "kms": bool(s["road"]),
+                              "trips": [trips.by_id[t]["name"] for t in trips.crossing(s["id"])]}
+                             for s in trips.sections.values()],
+                "bot_error": bot.error}
+
+    @app.post("/api/notices", dependencies=[Depends(editor)])
+    def publish(form: NoticeIn, tasks: BackgroundTasks):
+        if form.event is not None and form.event not in (h[0]["event"] for h in store.events()):
+            raise HTTPException(422, "El aviso que quieres actualizar ya no existe.")
+        try:
+            notice = check(form.model_dump(), trips, clock.now())
+        except Rejected as error:
+            raise HTTPException(422, str(error)) from None
+        saved = store.add_notice(notice, form.event)
+        if form.draft is not None:
+            store.close_draft(form.draft)
+        tasks.add_task(bot.deliver, saved)
+        return public(saved, trips, clock.now())
+
+    @app.post("/api/notices/{notice}/withdraw", dependencies=[Depends(editor)])
+    def withdraw(notice: int, tasks: BackgroundTasks):
+        found = store.notice(notice)
+        if not found or found["withdrawn"]:
+            raise HTTPException(404, "Ese aviso ya no está publicado.")
+        store.withdraw(notice)
+        tasks.add_task(bot.deliver_correction, found)
+        return {"ok": True}
+
+    @app.post("/api/drafts/{draft}/dismiss", dependencies=[Depends(editor)])
+    def dismiss(draft: int):
+        store.close_draft(draft)
+        return {"ok": True}
+
+    @app.post("/api/sources/check", dependencies=[Depends(editor)])
+    def check_sources():
+        if replay:
+            raise HTTPException(409, "En la repetición no se leen las fuentes de hoy.")
+        readers.check(forecast=False)
+        return readers.status
+
+    @app.post("/api/replay/advance", dependencies=[Depends(editor)])
+    def advance():
+        if not replay:
+            raise HTTPException(409, "Solo funciona en la repetición.")
+        return {"advanced": replay_day.advance(store, clock)}
+
+    @app.get("/", include_in_schema=False)
+    def home():
+        return FileResponse(WEB / "index.html")
+
+    @app.get("/editor", include_in_schema=False)
+    def editor_page():
+        return FileResponse(WEB / "editor.html")
+
+    app.mount("/", StaticFiles(directory=WEB), name="web")
+    return app
+
+
+def main():
+    import uvicorn
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--replay", action="store_true", help="relive the closure of 8 December 2026")
+    cli.add_argument("--no-telegram", action="store_true", help="do not start the bot")
+    cli.add_argument("--port", type=int, default=8000)
+    args = cli.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    password = setting("TRAMO_EDITOR_PASSWORD")
+    if not password:
+        print("TRAMO_EDITOR_PASSWORD is missing in .env: the editor panel stays locked.")
+    # The replay keeps its own subscriptions and never touches the real notices.
+    store = Store(ROOT / ("replay.db" if args.replay else "tramo.db"))
+    app = create_app(store, password, args.replay, use_telegram=not args.no_telegram)
+    print(f"Tramo: http://127.0.0.1:{args.port}  Editor: http://127.0.0.1:{args.port}/editor")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()

@@ -3,24 +3,20 @@
 `python -m tramo.telegram` greets the last person who wrote to the bot.
 """
 import json
-import os
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+from tramo.config import setting
 
 
 class TelegramError(Exception):
     """Never includes the request address, because it contains the token."""
 
+    code = None
+
 
 def token():
-    value = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    env = Path(__file__).parent.parent / ".env"
-    if not value and env.exists():
-        for line in env.read_text(encoding="utf-8-sig").splitlines():
-            name, _, rest = line.partition("=")
-            if name.strip() == "TELEGRAM_BOT_TOKEN":
-                value = rest.strip()
+    value = setting("TELEGRAM_BOT_TOKEN")
     if not value:
         raise TelegramError("TELEGRAM_BOT_TOKEN is missing: see .env.example")
     return value
@@ -33,14 +29,19 @@ def call(method, **params):
         with urlopen(request, timeout=30) as response:
             return json.load(response)["result"]
     except HTTPError as error:
-        reason = json.load(error).get("description", "")
-        raise TelegramError(f"{method}: {error.code} {reason}") from None
-    except URLError as error:
-        raise TelegramError(f"{method}: {error.reason}") from None
+        try:
+            reason = json.load(error).get("description", "")
+        except ValueError:
+            reason = "unreadable answer"
+        failure = TelegramError(f"{method}: {error.code} {reason}")
+        failure.code = error.code
+        raise failure from None
+    except (URLError, OSError, ValueError) as error:
+        raise TelegramError(f"{method}: {type(error).__name__}") from None
 
 
-def send(chat_id, text):
-    return call("sendMessage", chat_id=chat_id, text=text)
+def send(chat_id, text, **options):
+    return call("sendMessage", chat_id=chat_id, text=text, **options)
 
 
 def main():

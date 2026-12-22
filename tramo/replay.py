@@ -1,0 +1,39 @@
+"""Replay of the real closure of 8 December 2026 on highway 195.
+
+The two posts by Civil Protection wait in the editor's inbox at the hour they
+came out. The texts are summaries; the links go to the original posts.
+"""
+from datetime import datetime
+
+from tramo.config import CHIAPAS
+
+
+def at(hour, minute):
+    return datetime(2026, 12, 8, hour, minute, tzinfo=CHIAPAS)
+
+
+START = at(8, 25)
+POSTS = [
+    (at(8, 20), "https://www.facebook.com/share/p/1E32uzHgjJ/", "Cierre total en la federal 195",
+     "Cierre total a la circulación en el km 86+400, tramo Pichucalco-Ixtacomitán, a la altura de Quinta Amparito.",
+     {"section": "mex-195", "km_from": 86.4, "status": "closed", "hours": 24}),
+    (at(20, 18), "https://www.facebook.com/share/p/1AAXLqeUFT/", "Paso provisional en la federal 195",
+     "Paso provisional en un solo carril en el km 87, con trabajos de la SICT.",
+     {"section": "mex-195", "km_from": 87, "status": "one_lane", "hours": 24}),
+]
+
+
+def load(store, clock):
+    for when, url, title, text, suggestion in POSTS:
+        if when.timestamp() <= clock.now():
+            store.add_draft(url, "pc", url, title, text, when.timestamp(), suggestion)
+
+
+def advance(store, clock):
+    """Jump to a few minutes after the next post. False if there are none left."""
+    for when, *_ in POSTS:
+        if when.timestamp() > clock.now():
+            clock.jump_to(datetime.fromtimestamp(when.timestamp() + 300, CHIAPAS))
+            load(store, clock)
+            return True
+    return False
