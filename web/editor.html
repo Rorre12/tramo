@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Tramo: panel del editor</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/editor.js"></script>
+</head>
+<body>
+<p id="replay" class="replay" hidden>Repetición del 8 de diciembre de 2026. Los mensajes de Telegram salen marcados como repetición.</p>
+<main class="panel">
+  <header><h1>Panel del editor</h1><div class="actions" id="tools" hidden>
+    <button type="button" class="quiet" id="advance" hidden>Avanzar a la siguiente publicación</button>
+    <button type="button" class="quiet" id="check">Leer Protección Civil ahora</button>
+    <a class="button quiet" href="/" target="_blank">Ver el mapa</a>
+    <button type="button" class="quiet" id="logout">Salir</button></div></header>
+  <p id="message" role="status"></p>
+  <form id="login" class="stack" hidden>
+    <label for="password">Contraseña</label>
+    <input id="password" type="password" autocomplete="current-password" required>
+    <button>Entrar</button>
+  </form>
+  <div id="work" class="columns" hidden>
+    <form id="notice" class="stack">
+      <h2 id="form-title">Nuevo aviso</h2>
+      <div><label for="url">Enlace a la publicación oficial</label><input id="url" name="url" type="url" required placeholder="https://www.facebook.com/..."></div>
+      <div class="pair">
+        <div><label for="source">Quién lo dice</label><select id="source" name="source" required></select></div>
+        <div><label for="published">Cuándo lo publicó</label><input id="published" name="published" type="datetime-local" required></div>
+      </div>
+      <div><label for="section">Tramo</label><select id="section" name="section" required></select></div>
+      <div class="pair" id="kms">
+        <div><label for="km_from">Desde el km</label><input id="km_from" name="km_from" placeholder="86+400"></div>
+        <div><label for="km_to">Hasta el km (opcional)</label><input id="km_to" name="km_to"></div>
+      </div>
+      <div class="pair">
+        <div><label for="status">Estado</label><select id="status" name="status" required></select></div>
+        <div><label for="hours">Vale por</label><select id="hours" name="hours"><option value="6">6 horas</option><option value="12">12 horas</option><option value="24">24 horas</option><option value="48">48 horas</option><option value="72">3 días</option></select></div>
+      </div>
+      <div><label for="event">¿Actualiza un aviso anterior?</label><select id="event" name="event"></select></div>
+      <div><label for="text">Qué dice, en una frase</label><textarea id="text" name="text" rows="3" maxlength="400" required></textarea></div>
+      <div class="actions"><button id="publish">Publicar y avisar</button><button type="button" class="quiet" id="clear">Limpiar</button></div>
+    </form>
+    <div class="stack">
+      <h2>Por revisar</h2><div id="drafts" class="stack"></div>
+      <h2>Publicados</h2><div id="published-list" class="stack"></div>
+    </div>
+  </div>
+</main>
+</body>
+</html>

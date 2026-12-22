@@ -1,0 +1,138 @@
+import { STATE, api, el, icon, when } from '/common.js'
+
+const $ = id => document.getElementById(id)
+const form = $('notice')
+let info = null, board = null, draft = null
+
+const say = text => { $('message').textContent = text }
+const option = (value, text) => el('option', { value }, text)
+
+/** '86+400' -> 86.4, '' -> null, anything else -> NaN */
+function km(text) {
+  if (!text.trim()) return null
+  const match = text.trim().match(/^(?:km\.?\s*)?(\d{1,4})(?:\s*\+\s*(\d{3})|\.(\d{1,3}))?$/i)
+  return match ? Number(match[1]) + (match[2] ? Number(match[2]) / 1000 : match[3] ? Number('0.' + match[3]) : 0) : NaN
+}
+const kmText = n => n == null ? '' : `${Math.floor(n)}` + (n % 1 ? '+' + String(Math.round(n % 1 * 1000)).padStart(3, '0') : '')
+
+// The form always speaks Chiapas time (UTC-6), wherever the computer is.
+const toField = seconds => new Date((seconds - 6 * 3600) * 1000).toISOString().slice(0, 16)
+const fromField = text => Date.parse(text + ':00-06:00') / 1000
+
+function fill(values = {}) {
+  draft = values.draft ?? null
+  $('form-title').textContent = values.event ? 'Actualizar aviso' : draft ? 'Confirmar aviso' : 'Nuevo aviso'
+  form.url.value = values.url ?? ''
+  form.source.value = values.source ?? 'pc'
+  form.published.value = toField(values.published_at ?? board.now)
+  form.section.value = values.section ?? ''
+  form.km_from.value = kmText(values.km_from)
+  form.km_to.value = kmText(values.km_to)
+  form.status.value = values.status ?? ''
+  form.hours.value = String(values.hours ?? 12)
+  form.text.value = (values.text ?? '').slice(0, 400)
+  form.event.value = String(values.event ?? '')
+  sectionChanged()
+}
+
+function sectionChanged() {
+  const section = info.sections.find(s => s.id === form.section.value)
+  $('kms').hidden = Boolean(section && !section.kms)
+  if ($('kms').hidden) form.km_from.value = form.km_to.value = ''
+}
+
+function lists() {
+  $('drafts').replaceChildren(...info.drafts.length ? info.drafts.map(d => el('article', { class: 'card' },
+    el('h3', {}, d.title), el('p', { class: 'small' }, `${info.sources[d.source]}, ${when(d.published_at, board.now)} `,
+      el('a', { href: d.url, target: '_blank', rel: 'noopener noreferrer' }, 'Ver publicación')),
+    el('p', { class: 'body' }, d.text),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => {
+        // Same road, still active: probably the next chapter of that event.
+        const event = board.events.find(e => e.section === d.suggestion.section)?.event
+        fill({ ...d, ...d.suggestion, draft: d.id, event })
+        form.scrollIntoView({ block: 'start' }); form.section.focus()
+      } }, 'Revisar'),
+      el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api(`/drafts/${d.id}/dismiss`, {}), 'Descartado.') }, 'Descartar'))))
+    : [el('p', {}, 'Nada por revisar.')])
+  $('published-list').replaceChildren(...board.events.length ? board.events.map(e => {
+    const sent = info.deliveries[e.id] ?? {}
+    return el('article', { class: 'card' }, el('h3', { class: `state ${e.state}` }, icon(e.state), STATE[e.state]),
+      el('p', {}, e.where), el('p', { class: 'small' }, `${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', class: 'quiet', onclick: () => { fill({ ...e, url: '', text: '', status: '', published_at: board.now, source: e.source_id, km_to: e.km_to }); form.url.focus() } }, 'Actualizar'),
+        withdrawButton(e)))
+  }) : [el('p', {}, 'No hay avisos vigentes.')])
+}
+
+/** Two presses instead of a browser dialog. */
+function withdrawButton(event) {
+  let sure = false
+  const button = el('button', { type: 'button', class: 'quiet', onclick: () => {
+    if (sure) return act(() => api(`/notices/${event.id}/withdraw`, {}), 'Retirado. Avisamos a quien lo había recibido.')
+    sure = true
+    button.textContent = 'Sí, retirarlo'
+    setTimeout(() => { sure = false; button.textContent = 'Retirar por error' }, 4000)
+  } }, 'Retirar por error')
+  return button
+}
+
+async function load() {
+  try {
+    [info, board] = await Promise.all([api('/editor'), api('/board')])
+  } catch (error) {
+    if (error.status !== 401) return say(error.message)
+    $('login').hidden = false; $('work').hidden = $('tools').hidden = true
+    return
+  }
+  $('login').hidden = true; $('work').hidden = $('tools').hidden = false
+  $('replay').hidden = $('advance').hidden = !board.replay
+  $('check').hidden = board.replay
+  const kept = { section: form.section.value, status: form.status.value, source: form.source.value, event: form.event.value }
+  form.source.replaceChildren(...Object.entries(info.sources).map(([id, name]) => option(id, name)))
+  form.section.replaceChildren(option('', 'Elige el tramo'), ...info.sections.map(s => option(s.id, `${s.name} (${s.trips.join(' y ')})`)))
+  form.status.replaceChildren(option('', 'Elige el estado'), ...Object.entries(info.statuses).map(([id, name]) => option(id, name)))
+  form.event.replaceChildren(option('', 'No, es nuevo'), ...board.events.map(e => option(e.event, `${STATE[e.state]}: ${e.where}`)))
+  if (!form.published.value) fill()
+  else for (const [name, value] of Object.entries(kept)) form[name].value = value
+  lists()
+  if (info.bot_error) say(`El bot de Telegram tiene un problema: ${info.bot_error}`)
+}
+
+async function act(job, done) {
+  try {
+    const result = await job()
+    await load()
+    say(typeof done === 'function' ? done(result) : done)
+    return true
+  } catch (error) {
+    say(error.message)
+    if (error.status === 401) load()
+    return false
+  }
+}
+
+form.addEventListener('submit', async event => {
+  event.preventDefault()
+  const from = km(form.km_from.value), to = km(form.km_to.value)
+  if (Number.isNaN(from) || Number.isNaN(to)) return say('Escribe el kilómetro así: 86+400')
+  if (from == null && to != null) return say('Falta el kilómetro donde empieza.')
+  $('publish').disabled = true
+  const published = await act(() => api('/notices', {
+    section: form.section.value, km_from: from, km_to: to, status: form.status.value, text: form.text.value,
+    source: form.source.value, url: form.url.value, published_at: fromField(form.published.value),
+    hours: Number(form.hours.value), event: form.event.value ? Number(form.event.value) : null, draft,
+  }), 'Publicado. Ya está en el mapa y va en camino por Telegram.')
+  if (published) { fill(); setTimeout(load, 2500) }
+  $('publish').disabled = false
+})
+form.section.addEventListener('change', sectionChanged)
+$('clear').addEventListener('click', () => fill())
+$('check').addEventListener('click', () => { say('Leyendo...'); act(() => api('/sources/check', {}), r => r.bulletins.error ? `Protección Civil: ${r.bulletins.error}` : 'Leído.') })
+$('advance').addEventListener('click', () => act(() => api('/replay/advance', {}), r => { if (r.advanced) fill(); return r.advanced ? 'Avanzamos: hay una publicación nueva por revisar.' : 'No quedan más publicaciones ese día.' }))
+$('logout').addEventListener('click', () => act(() => api('/logout', {}), 'Saliste.'))
+$('login').addEventListener('submit', event => {
+  event.preventDefault()
+  act(() => api('/login', { password: $('password').value }), '').then(ok => { if (ok) $('password').value = '' })
+})
+load()

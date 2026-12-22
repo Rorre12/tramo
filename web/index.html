@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tramo: ¿está abierta tu carretera?</title>
+<meta name="description" content="Avisos oficiales de cuatro carreteras que salen de Tuxtla Gutiérrez, con su fuente y su hora.">
+<link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body class="home">
+<p id="replay" class="replay" hidden>Repetición del 8 de diciembre de 2026. No son avisos de hoy.</p>
+<main>
+  <header>
+    <h1>Tramo</h1>
+    <p>Desde Tuxtla, ¿a dónde vas?</p>
+  </header>
+  <nav id="trips" aria-label="Viajes"></nav>
+  <p id="problem" class="problem" role="alert" hidden></p>
+  <section id="answer" aria-live="polite"></section>
+  <form id="find">
+    <label for="km">Buscar un kilómetro de este viaje</label>
+    <div class="row"><input id="km" autocomplete="off" placeholder="km 86+400"><button>Buscar</button></div>
+    <p id="found" role="status"></p>
+  </form>
+  <section id="forecast"></section>
+  <section class="follow">
+    <h2>Que te llegue solo</h2>
+    <p>Elige tus viajes en Telegram y recibe cada aviso con su fuente.</p>
+    <a class="button" href="https://t.me/tramo_chiapas_bot" target="_blank" rel="noopener">Abrir el bot de Telegram</a>
+  </section>
+  <footer>
+    <div id="sources"></div>
+    <p>Tramo no es un sitio oficial. Antes de salir, confirma con Protección Civil. Carreteras: INEGI, Red Nacional de Caminos 2026.</p>
+  </footer>
+</main>
+<div id="map" role="region" aria-label="Mapa del viaje"></div>
+</body>
+</html>
