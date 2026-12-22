@@ -43,19 +43,35 @@ class Road:
         t = (metres - self._at[i]) / length if length else 0
         return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
 
-    def locate(self, km):
-        """Place a kilometre between its two nearest posts.
-
-        Returns None outside the known posts: better no point than a made-up one.
-        `approximate` is True when a post is missing between the two used.
-        """
+    def metres_at(self, km):
+        """Distance along the road of a kilometre, or None outside the known posts."""
         kms = [post["km"] for post in self.posts]
         if not kms[0] <= km <= kms[-1]:
             return None
         i = min(bisect_right(kms, km) - 1, len(kms) - 2)
         low, high = self.posts[i], self.posts[i + 1]
         t = (km - low["km"]) / (high["km"] - low["km"])
-        lon, lat = self._point_at((low["at_m"] + (high["at_m"] - low["at_m"]) * t) * self._scale)
+        return low["at_m"] + (high["at_m"] - low["at_m"]) * t
+
+    def stretch(self, start_m, end_m):
+        """The line between two distances along the road."""
+        start, end = sorted((start_m * self._scale, end_m * self._scale))
+        inside = [p for p, at in zip(self.line, self._at) if start < at < end]
+        return [list(self._point_at(start)), *inside, list(self._point_at(end))]
+
+    def locate(self, km):
+        """Place a kilometre between its two nearest posts.
+
+        Returns None outside the known posts: better no point than a made-up one.
+        `approximate` is True when a post is missing between the two used.
+        """
+        metres = self.metres_at(km)
+        if metres is None:
+            return None
+        kms = [post["km"] for post in self.posts]
+        i = min(bisect_right(kms, km) - 1, len(kms) - 2)
+        low, high = self.posts[i], self.posts[i + 1]
+        lon, lat = self._point_at(metres * self._scale)
         return {
             "lon": round(lon, 6), "lat": round(lat, 6),
             "between_posts": [low["km"], high["km"]],
