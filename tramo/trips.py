@@ -1,59 +1,402 @@
-"""The four trips, and which of them a place on the road belongs to."""
+"""The places Tramo reaches from Tuxtla, and the network of roads that gets there.
+
+A trip is a list of road sections, and trips share them: what happens on one
+section affects everyone who goes through it. The data comes from
+scripts/build_state.py.
+"""
+import heapq
 import json
+import re
+import unicodedata
+from collections import defaultdict
+from difflib import get_close_matches
+from functools import lru_cache
 
 from tramo.config import ROOT
 from tramo.kilometre import Road, find_kms
 
-DATA = ROOT / "data"
+RELIEF = 160          # steps of the relief of a trip
+SMALL_RELIEF = 32     # steps of the one in the list of places
+AROUND_M = 500        # road shown at each side of a notice about one point
+REALLY_OTHER = .7     # another way is offered if it shares less than this with the usual one
+GAP_MIN = 15          # between two towns of a way, unless they are municipal seats
+NEAR_DEG = .04        # about 4 km: closer than this, a way "goes through" a town
 
 
 class UnknownPlace(ValueError):
     """Shown to the editor, so the messages are in Spanish."""
 
 
+def fold(text):
+    """'  Ocozocoautla de Espinosa.' and 'ocozocoautla de espinosa' are the same."""
+    text = unicodedata.normalize("NFD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def both(a, b):
+    """'Pichucalco e Ixtacomitán'"""
+    return f"{a} {'e' if re.match(r'h?i(?!e)', fold(b)) else 'y'} {b}"
+
+
 class Trips:
-    def __init__(self):
-        data = json.loads((DATA / "trips.json").read_text(encoding="utf-8"))
-        self.all, self.credits = data["trips"], data["credits"]
-        self.by_id = {trip["id"]: trip for trip in self.all}
-        self.sections = {s["id"]: s for trip in self.all for s in trip["sections"]}
-        self.roads = {s["road"]: Road.load(DATA / f"{s['road']}.json")
-                      for s in self.sections.values() if s["road"]}
+    def __init__(self, path=ROOT / "data" / "state.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.all, self.sections, self.credits = data["places"], data["sections"], data["credits"]
+        self.by_id = {p["id"]: p for p in self.all}
+        self.roads = {s["id"]: Road(s["line"], s["metres"], s["posts"]) for s in self.sections.values()}
+        # Municipalities so new that the weather service does not have them yet use a neighbour.
+        self._forecast = {p["town"][:5]: p["forecast"] for p in self.all}
+        self.highways, self.highway_names = defaultdict(list), {}
+        for s in self.sections.values():
+            if s["highway"] and s["posts"]:
+                key = fold(s["highway"]).replace(" ", "-")
+                self.highways[key].append(s["id"])
+                self.highway_names[key] = s["highway"]
+        self._next, self._users = defaultdict(list), defaultdict(set)
+        for s in self.sections.values():
+            a, b = s["ends"]
+            self._next[a].append((b, s["cost"], s["id"]))
+            if not s["one_way"]:
+                self._next[b].append((a, s["cost"], "-" + s["id"]))
+        for place in self.all:
+            place["routes"] = [tuple(steps) for steps in place["routes"]]
+            for step in place["routes"][0]:
+                self._users[step.lstrip("-")].add(place["id"])
+            place["node"] = self._ends(place["routes"][0][-1])[1]
+        self.origin = self._ends(self.all[0]["routes"][0][0])[0]
 
-    def place(self, section_id, km_from=None, km_to=None):
-        """Line and point of a notice. Without kilometres it covers the whole section."""
-        section = self.sections.get(section_id)
-        if not section:
-            raise UnknownPlace("Ese tramo no existe.")
-        if km_from is None:
-            return {"line": section["line"], "point": None, "approximate": False}
-        if not section["road"]:
-            raise UnknownPlace("Ese tramo no tiene postes de kilómetro: déjalo sin km.")
-        road = self.roads[section["road"]]
-        km_to = km_from if km_to is None else km_to
-        ends = [road.metres_at(km) for km in (km_from, km_to)]
-        if None in ends or not all(section["from_m"] <= m <= section["to_m"] for m in ends):
-            raise UnknownPlace("Ese kilómetro queda fuera de la parte del tramo que tiene postes.")
-        spot = road.locate(km_from)
-        if km_from == km_to:  # show the stretch between the two posts around it
-            ends = [road.metres_at(km) for km in spot["between_posts"]]
-        return {"line": road.stretch(*ends), "point": [spot["lon"], spot["lat"]],
-                "approximate": spot["approximate"] or road.locate(km_to)["approximate"]}
+    def _ends(self, step):
+        ends = self.sections[step.lstrip("-")]["ends"]
+        return ends[::-1] if step[0] == "-" else ends
 
-    def crossing(self, section_id):
-        """Ids of the trips that use a section."""
-        return [t["id"] for t in self.all if section_id in (s["id"] for s in t["sections"])]
+    # Ways
 
-    def find(self, trip_id, text):
-        """Every place of a trip where the kilometre in a text can be."""
-        kms = find_kms(text) or find_kms("km " + text.strip())
+    @lru_cache(maxsize=2000)
+    def route(self, place_id, steps):
+        """A way to a place as the page shows it: length, time, towns, relief and weak points."""
+        place, metres, minutes = self.by_id[place_id], 0, 0
+        line, relief, towns, floods, alone, parts = [], [], {}, {}, [], []
+        toll = dirt = 0
+        for step in steps:
+            s, back = self.sections[step.lstrip("-")], step[0] == "-"
+            road, length = self.roads[s["id"]], s["metres"]
+
+            def along(m):
+                return metres + (length - m if back else m)
+
+            line += (s["line"][::-1] if back else s["line"])[bool(line):]
+            heights = s["z"][::-1] if back else s["z"]
+            relief += [(metres + length * i / (len(heights) - 1), z) for i, z in enumerate(heights)]
+            for t in s["towns"]:
+                if t["id"] not in towns or t["off"] < towns[t["id"]]["off"]:
+                    at = along(t["m"])
+                    lon, lat = road.point_at(t["m"])
+                    towns[t["id"]] = {**t, "at": at, "minutes": minutes + s["minutes"] * (at - metres) / length,
+                                      "lon": lon, "lat": lat}
+            for f in s["floods"]:
+                lon, lat = road.point_at(f["m"])
+                floods.setdefault((f["name"], f["water"]), {
+                    "name": f["name"], "water": f["water"], "km": round(along(f["m"]) / 1000, 1), "lon": lon, "lat": lat})
+            for kind in ("alone", "alone_paved"):
+                for start, end, people, places, names in s[kind]:
+                    a, b = sorted((along(start), along(end)))
+                    alone.append({"km_from": round(a / 1000, 1), "km_to": round(b / 1000, 1), "people": people,
+                                  "places": places, "names": names, "paved": kind == "alone_paved"})
+            if not s["minor"]:
+                parts.append({"id": s["id"], "name": s["name"], "km": round(metres / 1000, 1), "toll": s["toll"]})
+            metres, minutes = metres + length, minutes + s["minutes"]
+            toll, dirt = toll + length * s["toll"], dirt + s["dirt"]
+        return {"steps": steps, "km": round(metres / 1000), "minutes": round(minutes),
+                "toll_km": round(toll / 1000), "dirt_km": round(dirt / 1000), "line": line,
+                "stops": self._stops(place, towns, line, metres, minutes), "relief": resample(relief, RELIEF),
+                "floods": sorted(floods.values(), key=lambda f: f["km"]), "alone": alone, "parts": parts}
+
+    def _stops(self, place, towns, line, metres, minutes):
+        """The towns that mark a way: the municipal seats and, in the gaps between them, the largest ones."""
+        def stop(name, town, at, minute, lon, lat, people=0, seat=True):
+            return {"name": name, "km": round(at / 1000, 1), "minutes": round(minute), "lon": lon, "lat": lat,
+                    "forecast": self._forecast.get(town[:5], town[:5]), "people": people, "seat": seat}
+
+        chosen = [stop("Tuxtla", "07101", 0, 0, *line[0]),
+                  stop(place["name"], place["town"], metres, minutes, *line[-1])]
+        for t in sorted(towns.values(), key=lambda t: (not t["seat"], -t["people"])):
+            if t["id"] not in ("071010001", place["town"]) and all(
+                    abs(t["minutes"] - c["minutes"]) >= (4 if t["seat"] else GAP_MIN) for c in chosen):
+                chosen.append(stop(t["name"], t["id"], t["at"], t["minutes"], t["lon"], t["lat"], t["people"], t["seat"]))
+        return sorted(chosen, key=lambda s: s["km"])
+
+    def usual(self, place_id):
+        return self.route(place_id, self.by_id[place_id]["routes"][0])
+
+    @lru_cache(maxsize=64)
+    def _reached(self, closed):
+        """Cheapest way from Tuxtla to every junction without the closed sections: {node: (previous, step)}."""
+        best, came, done, queue = {self.origin: 0}, {}, set(), [(0, self.origin)]
+        while queue:
+            cost, node = heapq.heappop(queue)
+            if node in done:
+                continue
+            done.add(node)
+            for other, more, step in self._next[node]:
+                if step.lstrip("-") not in closed and cost + more < best.get(other, 1e9):
+                    best[other], came[other] = cost + more, (node, step)
+                    heapq.heappush(queue, (cost + more, other))
+        return came
+
+    def detour(self, place_id, closed):
+        """The best way to a place without some sections, or None if no road here gets there."""
+        came, node, steps = self._reached(frozenset(closed)), self.by_id[place_id]["node"], []
+        while node != self.origin:
+            if node not in came:
+                return None
+            node, step = came[node]
+            steps.append(step)
+        return tuple(reversed(steps))
+
+    def options(self, place_id, closed=()):
+        """The ways worth showing: the usual one, the best without closures and the really different ones."""
+        usual, *others = self.by_id[place_id]["routes"]
+        found = {usual: "usual"}
+        if not set(closed).isdisjoint(s.lstrip("-") for s in usual):
+            detour = self.detour(place_id, closed)
+            if detour:
+                found[detour] = "detour"
+        for steps in others:
+            if self._shared(steps, usual) < REALLY_OTHER:
+                found.setdefault(steps, "other")
+        ways = [{**self.route(place_id, steps), "kind": kind} for steps, kind in found.items()]
+        for way, name in zip(ways, names_of(ways, self.sections)):
+            way["name"] = name
+        return ways
+
+    def _shared(self, steps, others):
+        lengths = {s.lstrip("-"): self.sections[s.lstrip("-")]["metres"] for s in steps}
+        return sum(lengths.get(s.lstrip("-"), 0) for s in others) / sum(lengths.values())
+
+    def crossing(self, sections):
+        """Ids of the places whose usual way goes through some sections."""
+        found = set().union(*(self._users[s] for s in sections))
+        return [p["id"] for p in self.all if p["id"] in found]
+
+    @lru_cache(maxsize=1)
+    def index(self):
+        """What the list of places needs to know, and nothing else."""
         found = []
-        for km in kms[:1]:
-            for section in self.by_id[trip_id]["sections"]:
-                try:
-                    if section["road"]:
-                        found.append({"km": km, "section": section["id"], "name": section["name"],
-                                      **self.place(section["id"], km)})
-                except UnknownPlace:
-                    pass
-        return kms[:1], found
+        for p in self.all:
+            way = self.usual(p["id"])
+            found.append({**{k: p[k] for k in ("id", "name", "region", "also", "lon", "lat")},
+                          "km": way["km"], "minutes": way["minutes"], "toll": way["toll_km"] > 0,
+                          "by": via(way, self.sections),
+                          "relief": [z for _, z in resample([(km * 1000, z) for km, z in way["relief"]], SMALL_RELIEF)]})
+        return found
+
+    @lru_cache(maxsize=1)
+    def network(self):
+        """Every road of the usual trips as thin lines: [{"id", "toll", "trips", "line"}, ...]."""
+        return {"sections": [{"id": s, "toll": self.sections[s]["toll"], "trips": len(users),
+                              "line": thin(self.sections[s]["line"])} for s, users in self._users.items()]}
+
+    # Search
+
+    @lru_cache(maxsize=1)
+    def _names(self):
+        return {name: p["id"] for p in reversed(self.all)
+                for name in map(fold, (p["name"], *p["also"].split(","))) if name}
+
+    def search(self, text, limit=6):
+        """Places whose name is like the text, the closest first."""
+        text, ranked = fold(text), {}
+        if not text:
+            return []
+        for name, place in self._names().items():
+            rank = (0 if name == text else 1 if name.startswith(text) else 2 if f" {text}" in name else
+                    3 if len(text) > 2 and (text in name or f" {name} " in f" {text} ") else None)
+            if rank is not None:
+                ranked[place] = min(rank, ranked.get(place, 9))
+        if not ranked:  # a typo
+            for i, name in enumerate(get_close_matches(text, self._names(), limit, .7)):
+                ranked.setdefault(self._names()[name], i)
+        return sorted(ranked, key=lambda p: (ranked[p], fold(self.by_id[p]["name"])))[:limit]
+
+    # Notices
+
+    @lru_cache(maxsize=1)
+    def roads_for_notices(self):
+        """Roads and their parts, for the editor to choose where a notice is."""
+        def part(section):
+            span = self.roads[section].span
+            return {"id": section, "name": self.sections[section]["name"], "kms": [round(km, 1) for km in span] if span else None}
+
+        roads = [{"id": key, "name": name, "parts": sorted(map(part, self.highways[key]), key=lambda p: p["kms"])}
+                 for key, name in self.highway_names.items()]
+        listed = {s for sections in self.highways.values() for s in sections}
+        roads += [{"id": s["id"], "name": s["name"], "parts": [part(s["id"])]} for s in self.sections.values()
+                  if s["id"] not in listed and not s["minor"]]
+        return sorted(roads, key=lambda r: [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", fold(r["name"]))])
+
+    def cover(self, ref, km_from=None, km_to=None):
+        """The pieces of road of a notice: [(section, from metre, to metre, approximate), ...].
+
+        `ref` is a section or, if there are kilometres, a whole road.
+        """
+        sections = self.highways.get(ref) or ([ref] if ref in self.sections else [])
+        if not sections:
+            raise UnknownPlace("Esa carretera no existe.")
+        if km_from is None:
+            if ref in self.highways:
+                raise UnknownPlace("Escribe el kilómetro o elige una parte de la carretera.")
+            return [(ref, 0, self.sections[ref]["metres"], False)]
+        low, high = sorted((km_from, km_from if km_to is None else km_to))
+        found = []
+        for section in sections:
+            road = self.roads[section]
+            if road.span and road.span[0] <= high and low <= road.span[1]:
+                ends = [road.metres_at(km) for km in (max(low, road.span[0]), min(high, road.span[1]))]
+                found.append((section, *sorted(m for m, _ in ends), any(rough for _, rough in ends)))
+        if not found:
+            raise UnknownPlace("Ese kilómetro no está en los tramos que conocemos de esa carretera.")
+        spans = sorted(self.roads[section].span for section, *_ in found)
+        if any(a[1] - b[0] > 1 for a, b in zip(spans, spans[1:])):  # two parts with their own numbers
+            raise UnknownPlace("Ese kilómetro se repite en esa carretera: elige la parte.")
+        return found if low < high else found[:1]
+
+    def place(self, ref, km_from=None, km_to=None):
+        """Where a notice goes on the map. A single kilometre also shows some road around it."""
+        pieces = self.cover(ref, km_from, km_to)
+        lines, point = [], None
+        for section, start, end, _ in pieces:
+            road = self.roads[section]
+            if km_from is not None and point is None:
+                point = road.point_at(road.metres_at(min(max(km_from, road.span[0]), road.span[1]))[0])
+            if start == end:
+                start, end = max(0, start - AROUND_M), min(road.metres, end + AROUND_M)
+            lines.append(road.stretch(start, end))
+        return {"lines": lines, "point": point, "approximate": any(rough for *_, rough in pieces),
+                "sections": [section for section, *_ in pieces]}
+
+    def where(self, ref, km_from=None, km_to=None):
+        """'Federal 195, km 86+400, entre Pichucalco e Ixtacomitán'"""
+        if km_from is None:
+            return self.sections[ref]["name"]
+        section = self.cover(ref, km_from, km_to)[0][0]
+        highway = self.sections[section]["highway"]
+        text = (highway or self.sections[section]["name"]).split(",")[0] + ", " + km_text(km_from)
+        if km_to not in (None, km_from):
+            return f"{text} a {km_text(km_to)}"
+        towns = self._towns_on(fold(highway).replace(" ", "-") if highway else None)
+        before = max((t for t in towns if t[0] <= km_from), default=None)
+        after = min((t for t in towns if t[0] > km_from), default=None)
+        return f"{text}, entre {both(before[1], after[1])}" if before and after else text
+
+    @lru_cache(maxsize=200)
+    def _towns_on(self, highway):
+        """[(km, name), ...] of the municipal seats on a road."""
+        return sorted({t["name"]: (self.roads[s].km_at(t["m"]), t["name"]) for s in self.highways.get(highway, ())
+                       for t in self.sections[s]["towns"] if t["seat"]}.values())
+
+    def cut_off(self, pieces):
+        """Who has no other road if these pieces are closed, or None."""
+        worst = None
+        for section, start, end, _ in pieces:
+            for kind in ("alone_paved", "alone"):
+                for a, b, people, places, names in self.sections[section][kind]:
+                    if a <= end and start <= b and (not worst or people >= worst["people"]):
+                        worst = {"people": people, "places": places, "names": names, "paved": kind == "alone_paved"}
+        return worst
+
+    @lru_cache(maxsize=1)
+    def forecast_codes(self):
+        """Municipalities whose weather matters to some way."""
+        return {stop["forecast"] for p in self.all for steps in p["routes"] for stop in self.route(p["id"], steps)["stops"]}
+
+    def find(self, place_id, text):
+        """Every point of a trip where the kilometre in a text can be."""
+        kms = (find_kms(text) or find_kms("km " + text.strip()))[:1]
+        found = []
+        for km in kms:
+            for step in self.by_id[place_id]["routes"][0]:
+                section = step.lstrip("-")
+                if self.roads[section].metres_at(km):
+                    found.append({"km": km, "section": section, "name": self.where(section, km), **self.place(section, km)})
+        return kms, found
+
+
+def km_text(km):
+    metres = round(km * 1000)
+    return f"km {metres // 1000}" + (f"+{metres % 1000:03}" if metres % 1000 else "")
+
+
+def thin(line, tolerance=.0012):
+    """A line with fewer points, never further than about 130 m from the real one (Douglas-Peucker)."""
+    keep, stack = {0, len(line) - 1}, [(0, len(line) - 1)]
+    while stack:
+        first, last = stack.pop()
+        (x, y), (x2, y2) = line[first], line[last]
+        dx, dy = x2 - x, y2 - y
+        length = dx * dx + dy * dy
+        worst, far = None, tolerance
+        for i in range(first + 1, last):
+            px, py = line[i][0] - x, line[i][1] - y
+            t = max(0, min(1, (px * dx + py * dy) / length)) if length else 0
+            off = ((px - t * dx) ** 2 + (py - t * dy) ** 2) ** .5
+            if off > far:
+                worst, far = i, off
+        if worst:
+            keep.add(worst)
+            stack += [(first, worst), (worst, last)]
+    return [[round(c, 4) for c in line[i]] for i in sorted(keep)]
+
+
+def resample(points, steps):
+    """[(metres, height), ...] at any distance -> [[km, height], ...] at regular ones."""
+    total, found, i = points[-1][0], [], 0
+    for n in range(steps + 1):
+        at = total * n / steps
+        while i < len(points) - 2 and points[i + 1][0] < at:
+            i += 1
+        (a, low), (b, high) = points[i], points[i + 1]
+        found.append([round(at / 1000, 2), round(low + (high - low) * (at - a) / (b - a)) if b > a else round(low)])
+    return found
+
+
+def landmarks(way):
+    """The seats people would use to describe a way: the largest ones that are not next to its ends."""
+    far = min(45, way["minutes"] / 4)
+    return sorted((s for s in way["stops"][1:-1] if s["seat"] and far <= s["minutes"] <= way["minutes"] - far),
+                  key=lambda s: -s["people"])
+
+
+def main_road(way, sections):
+    """'la federal 195': the numbered free road with more kilometres of a way."""
+    lengths = defaultdict(int)
+    for step in way["steps"]:
+        s = sections[step.lstrip("-")]
+        if s["road"] and not s["toll"]:
+            lengths[s["name"].split(",")[0]] += s["metres"]
+    return f"la {max(lengths, key=lengths.get).lower()}" if lengths else "el camino directo"
+
+
+def via(way, sections):
+    """'Bochil y Pueblo Nuevo': two large towns, in the order they are reached."""
+    if way["toll_km"] > .5 * way["km"]:
+        return "la autopista"
+    towns = sorted(landmarks(way)[:2], key=lambda s: s["km"])
+    if len(towns) == 2:
+        return both(*(t["name"] for t in towns))
+    return towns[0]["name"] if towns else main_road(way, sections)
+
+
+def names_of(ways, sections):
+    """A short name for each way that tells it from the others: 'Por Bochil', 'Por la autopista'."""
+    def passes(way, town):
+        return any(abs(lon - town["lon"]) + abs(lat - town["lat"]) < NEAR_DEG for lon, lat in way["line"])
+
+    names = []
+    for way in ways:
+        others = [w for w in ways if w is not way]
+        town = next((s["name"] for s in landmarks(way) if not any(passes(w, s) for w in others)), None)
+        toll, tolls = way["toll_km"], [w["toll_km"] for w in others]
+        kind = "la autopista" if toll > 5 and toll >= max(tolls, default=0) else "la libre" if max(tolls, default=0) > 5 >= toll else None
+        names.append("Por " + (town or kind or main_road(way, sections)))
+    return [name if names.count(name) == 1 else f"{name}, {way['km']} km" for name, way in zip(names, ways)]

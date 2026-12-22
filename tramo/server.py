@@ -11,6 +11,7 @@ import time
 from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -18,12 +19,12 @@ from pydantic import BaseModel, Field
 from tramo import replay as replay_day
 from tramo.bot import Bot
 from tramo.config import ROOT, Clock, setting
-from tramo.notices import SOURCES, STATUSES, Rejected, board, check, public
+from tramo.notices import SOURCES, STATUSES, Rejected, board, check, closed, public, worst_of
 from tramo.readers import Readers
 from tramo.sky import GIBS, Sky
 from tramo.store import Store
 from tramo.trips import Trips
-from tramo.weather import along, current_front
+from tramo.weather import along, current_front, everywhere
 
 WEB = ROOT / "web"
 LOGIN_TRIES, LOGIN_WINDOW = 5, 60
@@ -81,8 +82,9 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         bot.stop()
         readers.stop()
 
-    app = FastAPI(title="Tramo", version="0.3", lifespan=lifespan,
-                  description="Official road notices for four trips from Tuxtla Gutiérrez, Chiapas.")
+    app = FastAPI(title="Tramo", version="0.4", lifespan=lifespan,
+                  description="Official road notices for the trips from Tuxtla Gutiérrez to every municipality of Chiapas.")
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
     def editor(tramo_editor: str = Cookie("")):
         if tramo_editor not in sessions:
@@ -97,19 +99,34 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         if not request.url.path.startswith("/docs"):
             response.headers["Content-Security-Policy"] = CSP
         if request.url.path.startswith("/api/") or request.url.path in ("/", "/editor"):
-            response.headers["Cache-Control"] = "no-store"
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     # Public
 
-    @app.get("/api/trips")
-    def get_trips():
-        return {"trips": trips.all, "credits": trips.credits}
+    # What does not change until the road data does. The browser may keep it for a while.
+
+    @app.get("/api/places")
+    def get_places(response: Response):
+        """Every destination, for the list and the map."""
+        response.headers["Cache-Control"] = "max-age=300"
+        return {"places": trips.index(), "credits": trips.credits}
+
+    @app.get("/api/network")
+    def get_network(response: Response):
+        """The roads of all the trips together, simplified, for the map of the state."""
+        response.headers["Cache-Control"] = "max-age=300"
+        return trips.network()
+
+    # What changes with the hour
 
     @app.get("/api/board")
     def get_board():
+        """Notices and reports on screen, and the state of the trips that have a notice."""
         now = clock.now()
-        return {"now": now, "replay": replay, "sources": readers.status, **board(store, trips, now)}
+        return {"now": now, "replay": replay, "sources": readers.status, "telegram": bot.username,
+                "front": current_front(replay_day.front(now) if replay else readers.front, now),
+                **board(store, trips, now)}
 
     @app.get("/api/notices")
     def get_notices():
@@ -119,21 +136,32 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         rows.sort(key=lambda n: n["published_at"], reverse=True)
         return {"now": now, "replay": replay, "notices": [public(n, trips, now) for n in rows]}
 
-    @app.get("/api/trips/{trip}/find")
-    def find(trip: str, q: str):
+    def known(trip: str):
         if trip not in trips.by_id:
             raise HTTPException(404, "Ese viaje no existe.")
+        return trip
+
+    @app.get("/api/trips/{trip}")
+    def get_trip(trip: str = Depends(known)):
+        """The ways to a place: the usual one, the detour if it is closed and the really different ones.
+        Each with its state, its relief and the rain that waits at every town, by departure hour."""
+        now = clock.now()
+        events = board(store, trips, now)["events"]
+        place = trips.by_id[trip]
+        return {**{k: place[k] for k in ("id", "name", "region", "lon", "lat")}, "now": now, "ways": [
+            {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now)}
+            for way in trips.options(trip, closed(events))]}
+
+    @app.get("/api/trips/{trip}/find")
+    def find(q: str, trip: str = Depends(known)):
+        """Where a kilometre is on the usual way."""
         kms, places = trips.find(trip, q[:80])
         return {"understood": kms, "places": places}
 
-    @app.get("/api/trips/{trip}/weather")
-    def weather(trip: str):
-        """Rain by hour along the trip, best hour to leave and cold front notice."""
-        if trip not in trips.by_id:
-            raise HTTPException(404, "Ese viaje no existe.")
-        now = clock.now()
-        return {**along(trips.by_id[trip], readers.hours, now), "source": readers.status["forecast"],
-                "front": current_front(replay_day.front(now) if replay else readers.front, now)}
+    @app.get("/api/rain")
+    def get_rain():
+        """Rain by hour on the way to every place and in every municipality."""
+        return everywhere(trips, readers.hours, clock.now())
 
     @app.get("/api/sky")
     def get_sky():
@@ -166,10 +194,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def editor_data():
         return {"drafts": store.open_drafts(), "deliveries": store.delivery_counts(),
                 "sources": {key: name for key, (name, _) in SOURCES.items()}, "statuses": STATUSES,
-                "sections": [{"id": s["id"], "name": s["name"], "kms": bool(s["road"]),
-                              "trips": [trips.by_id[t]["name"] for t in trips.crossing(s["id"])]}
-                             for s in trips.sections.values()],
-                "bot_error": bot.error}
+                "roads": trips.roads_for_notices(), "bot_error": bot.error}
 
     @app.post("/api/notices", dependencies=[Depends(editor)])
     def publish(form: NoticeIn, tasks: BackgroundTasks):

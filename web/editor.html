@@ -31,7 +31,10 @@
         <div><label for="source">Quién lo dice</label><select id="source" name="source" required></select></div>
         <div><label for="published">Cuándo lo publicó</label><input id="published" name="published" type="datetime-local" required></div>
       </div>
-      <div><label for="section">Tramo</label><select id="section" name="section" required></select></div>
+      <div class="pair">
+        <div><label for="road">Carretera</label><input id="road" name="road" list="roads" required autocomplete="off" placeholder="195, Ocosingo..."><datalist id="roads"></datalist></div>
+        <div><label for="section">Parte</label><select id="section" name="section" required></select></div>
+      </div>
       <div class="pair" id="kms">
         <div><label for="km_from">Desde el km</label><input id="km_from" name="km_from" placeholder="86+400"></div>
         <div><label for="km_to">Hasta el km (opcional)</label><input id="km_to" name="km_to"></div>

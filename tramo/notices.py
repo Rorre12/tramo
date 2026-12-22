@@ -1,10 +1,12 @@
 """The rules of a notice: who can be quoted, when it expires, what a trip shows."""
+import logging
 from urllib.parse import urlsplit
 
 from tramo import reports
 from tramo.config import spoken_time
 from tramo.trips import UnknownPlace
 
+log = logging.getLogger("tramo.notices")
 HOUR = 3600
 # How long an expired notice stays on screen as "nobody has confirmed it is over".
 UNCONFIRMED_FOR = 72 * HOUR
@@ -52,7 +54,7 @@ def check(draft, trips, now):
     if draft["status"] != "open" and expires_at <= now:
         raise Rejected("Con esa duración el aviso ya estaría caducado.")
     try:
-        trips.place(draft["section"], draft["km_from"], draft["km_to"])
+        trips.cover(draft["section"], draft["km_from"], draft["km_to"])
     except UnknownPlace as error:
         raise Rejected(str(error)) from None
     return {**{k: draft[k] for k in ("section", "km_from", "km_to", "status", "source", "published_at")},
@@ -60,18 +62,8 @@ def check(draft, trips, now):
             "expires_at": expires_at, "confirmed_at": now}
 
 
-def km_text(km):
-    metres = round(km * 1000)
-    return f"km {metres // 1000}" + (f"+{metres % 1000:03}" if metres % 1000 else "")
-
-
-def where(notice, trips):
-    text = trips.sections[notice["section"]]["name"]
-    if notice["km_from"] is not None:
-        text += ", " + km_text(notice["km_from"])
-        if notice["km_to"] not in (None, notice["km_from"]):
-            text += " a " + km_text(notice["km_to"])
-    return text
+def spot(notice):
+    return notice["section"], notice["km_from"], notice["km_to"]
 
 
 def public(notice, trips, now):
@@ -80,15 +72,24 @@ def public(notice, trips, now):
             "published_at", "expires_at", "confirmed_at")
     return {**{k: notice[k] for k in keep}, "source": SOURCES[notice["source"]][0],
             "source_id": notice["source"], "status_text": STATUSES[notice["status"]],
-            "where": where(notice, trips), "expired": notice["expires_at"] <= now}
+            "where": trips.where(*spot(notice)), "expired": notice["expires_at"] <= now}
+
+
+def worst_of(sections, events):
+    """State of a way and the events on it. Without notices it is "none", never "open"."""
+    sections = {s.lstrip("-") for s in sections}
+    found = [e for e in events if not sections.isdisjoint(e["sections"])]
+    return {"state": max((e["state"] for e in found), key=SEVERITY.get, default="none"),
+            "events": [e["event"] for e in found]}
 
 
 def board(store, trips, now):
-    """Events on screen and the state of every trip.
+    """Events on screen and the state of every trip that has one.
 
-    A trip without notices is "none", never "open": silence is not a confirmation.
+    A trip that is not listed has no notices. That is not "open": silence is not a
+    confirmation.
     """
-    events, states = [], {t["id"]: {"state": "none", "events": []} for t in trips.all}
+    events = []
     for history in store.events():
         latest = history[0]
         if now >= latest["expires_at"] + UNCONFIRMED_FOR:
@@ -97,16 +98,35 @@ def board(store, trips, now):
         over = latest["status"] == "open"
         if over and shown["expired"]:
             continue
-        state = "open" if over else "unconfirmed" if shown["expired"] else latest["status"]
-        crossing = trips.crossing(latest["section"])
-        events.append({**shown, "state": state, "trips": crossing,
-                       **trips.place(latest["section"], latest["km_from"], latest["km_to"]),
+        try:
+            pieces = trips.cover(*spot(latest))
+        except UnknownPlace:  # the road data was rebuilt while this notice was alive
+            log.error("notice %s is on a road that no longer exists: %s", latest["id"], latest["section"])
+            continue
+        events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
+                       "trips": trips.crossing(s for s, *_ in pieces), **trips.place(*spot(latest)),
+                       "cut_off": trips.cut_off(pieces) if latest["status"] == "closed" else None,
                        "history": [public(n, trips, now) for n in history[1:]]})
-        for trip in crossing:
-            states[trip]["events"].append(latest["event"])
-            if SEVERITY.get(state, 0) > SEVERITY.get(states[trip]["state"], 0):
-                states[trip]["state"] = state
+    states = {}
+    for trip in {t for e in events for t in e["trips"]}:
+        states[trip] = worst_of(trips.by_id[trip]["routes"][0], events)
+        states[trip]["detour"] = detour(trips, trip, events)
     return {"events": events, "trips": states, "reports": reports.on_screen(store, trips, now)}
+
+
+def closed(events):
+    """Sections to avoid. A closure that expired still counts: nobody has said it is over."""
+    return frozenset(s for e in events if e["status"] == "closed" for s in e["sections"])
+
+
+def detour(trips, trip, events):
+    """The best other way if the usual one is closed. INEGI knows the road; how it is today, nobody knows."""
+    ways = trips.options(trip, closed(events))
+    found = next((w for w in ways if w["kind"] == "detour"), None)
+    if found:
+        return {**{k: found[k] for k in ("name", "km", "minutes", "toll_km", "dirt_km")},
+                "more_minutes": found["minutes"] - ways[0]["minutes"], **worst_of(found["steps"], events)}
+    return None
 
 
 REPLAY_LABEL = "REPETICIÓN del 8 de diciembre de 2026. No es un aviso de hoy."
@@ -115,20 +135,40 @@ REPLAY_LABEL = "REPETICIÓN del 8 de diciembre de 2026. No es un aviso de hoy."
 def correction(notice, trips, replay=False):
     lines = [REPLAY_LABEL, ""] if replay else []
     return "\n".join(lines + [
-        f"Corrección: retiramos el aviso «{STATUSES[notice['status']]}: {where(notice, trips)}» "
+        f"Corrección: retiramos el aviso «{STATUSES[notice['status']]}: {trips.where(*spot(notice))}» "
         "porque tenía un error.", "", "Esto no significa que la carretera esté abierta. "
         "Antes de salir, confirma con Protección Civil."])
 
 
-def message(notice, trips, replay=False):
-    """The Telegram text: status and place first, then who says so and when."""
+def message(notice, trips, mine, replay=False, events=()):
+    """The Telegram text: status and place first, then who says so and when.
+
+    `mine` are the trips this person follows, among those the notice affects.
+    """
     lines = [REPLAY_LABEL, ""] if replay else []
-    names = ", ".join(trips.by_id[t]["name"] for t in trips.crossing(notice["section"]))
-    lines += [f"{STATUSES[notice['status']]}: {where(notice, trips)}", f"Viaje: Tuxtla a {names}", "",
+    names = [trips.by_id[t]["name"] for t in mine]
+    lines += [f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
+              f"{'Tu viaje' if len(names) == 1 else 'Tus viajes'}: Tuxtla a {', '.join(names)}", "",
               notice["text"], "",
               f"Lo dice: {SOURCES[notice['source']][0]}, {spoken_time(notice['published_at'])}",
               notice["url"]]
     if notice["status"] != "open":
         lines.append(f"Vale hasta: {spoken_time(notice['expires_at'])}")
+    if notice["status"] == "closed":
+        for trip in mine:
+            other = detour(trips, trip, events)
+            lines += ["", f"Otro camino a {trips.by_id[trip]['name']}, según INEGI: {spoken_way(other)}. "
+                          "No sabemos cómo está hoy." if other else
+                      f"No conocemos otro camino a {trips.by_id[trip]['name']} que evite ese punto."]
     lines += ["", "Antes de salir, confirma con Protección Civil."]
     return "\n".join(lines)
+
+
+def spoken_way(way):
+    """'por la autopista, 216 km, 3 h 3 min, 84 km de cuota'"""
+    hours, minutes = divmod(way["minutes"], 60)
+    parts = [way["name"][0].lower() + way["name"][1:], f"{way['km']} km",
+             " ".join(t for t in (f"{hours} h" if hours else "", f"{minutes} min" if minutes else "") if t)]
+    parts += [f"{way['toll_km']} km de cuota"] if way["toll_km"] else []
+    parts += [f"{way['dirt_km']} km de terracería"] if way["dirt_km"] else []
+    return ", ".join(parts)

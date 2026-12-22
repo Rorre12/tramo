@@ -72,15 +72,19 @@ def parse_bulletin(page):
     }
 
 
-def parse_hours(raw, municipalities, state="Chiapas"):
-    """Hourly forecast of some municipalities: {name: [hour, hour, ...]}.
+# States whose towns are on some way to Chiapas: their INEGI number and their name in the file.
+STATES = {"07": "Chiapas", "20": "Oaxaca", "27": "Tabasco", "30": "Veracruz"}
+
+
+def parse_hours(raw, municipalities):
+    """Hourly forecast of some municipalities, by INEGI number: {"07068": [hour, hour, ...]}.
 
     The file holds the whole country, about 100 MB once unzipped, so it is read
     in pieces: a small server does not have the memory to load it at once.
     """
-    days = {name: {} for name in municipalities}
+    days = {code: {} for code in municipalities}
     unzip = zlib.decompressobj(zlib.MAX_WBITS | 32)
-    wanted, rest = f'"{state}"'.encode(), b""
+    wanted, rest = [STATES[state].encode() for state in {code[:2] for code in days}], b""
     try:
         for start in range(0, len(raw), 65536):
             text = rest + (unzip.decompress(raw[start:start + 65536]) if raw[:2] == b"\x1f\x8b" else
@@ -88,23 +92,25 @@ def parse_hours(raw, municipalities, state="Chiapas"):
             end = text.rfind(b"}") + 1
             rest = text[end:]
             for row in ROW.findall(text[:end]):
-                if wanted not in row:
+                if not any(name in row for name in wanted):
                     continue
                 try:
                     row = json.loads(row.decode("utf-8"))
                 except UnicodeDecodeError:  # the SMN has also served this file in Latin-1
                     row = json.loads(row.decode("latin-1"))
-                if row["nes"] == state and row["nmun"] in days:
+                code = f"{int(row['ides']):02}{int(row['idmun']):03}"
+                if code in days:
                     at = datetime.strptime(row["hloc"], "%Y%m%dT%H").replace(tzinfo=CHIAPAS).timestamp()
-                    days[row["nmun"]][at] = {
+                    days[code][at] = {
                         "at": at, "rain_chance": float(row["probprec"]), "rain_mm": float(row["prec"]),
-                        "temp": float(row["temp"]), "sky": row["desciel"]}
+                        "temp": float(row["temp"]), "sky": row["desciel"],
+                        "wind": float(row["velvien"]), "wind_from": float(row["dirvieng"])}
     except (KeyError, TypeError, ValueError, zlib.error) as error:
         raise SourceChanged(f"unexpected SMN forecast: {error!r}") from error
-    missing = [name for name, rows in days.items() if not rows]
-    if missing:
-        raise SourceChanged(f"no SMN forecast for {missing}")
-    return {name: [rows[at] for at in sorted(rows)] for name, rows in days.items()}
+    missing = [code for code, rows in days.items() if not rows]
+    if len(missing) > len(days) / 10:  # a few new municipalities are not a broken source
+        raise SourceChanged(f"no SMN forecast for {len(missing)} municipalities, such as {missing[:3]}")
+    return {code: [rows[at] for at in sorted(rows)] for code, rows in days.items() if rows}
 
 
 def parse_front(page, state="Chiapas"):
@@ -139,8 +145,8 @@ def main():
     print(bulletin["date"], "| about roads:", bulletin["road_sentences"], "| km:", bulletin["kms"])
     front = parse_front(fetch(FRONTS).decode("utf-8"))
     print("Cold front notice", front["number"], spoken_time(front["issued_at"]), front["mentions"])
-    for name, hours in parse_hours(fetch(HOURS), ["Tuxtla Gutiérrez", "Pichucalco"]).items():
-        print(name, len(hours), "hours. Most rain:", max(hours, key=lambda h: h["rain_chance"]))
+    for code, hours in parse_hours(fetch(HOURS), ["07101", "07068", "27004"]).items():
+        print(code, len(hours), "hours. Most rain:", max(hours, key=lambda h: h["rain_chance"]))
 
 
 if __name__ == "__main__":

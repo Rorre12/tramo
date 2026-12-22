@@ -14,13 +14,14 @@ def at(hour, minute):
 
 
 START = at(8, 25)
+ROAD = "federal-195-villahermosa-escopetazo"
 POSTS = [
     (at(8, 20), "https://www.facebook.com/share/p/1E32uzHgjJ/", "Cierre total en la federal 195",
      "Cierre total a la circulación en el km 86+400, tramo Pichucalco-Ixtacomitán, a la altura de Quinta Amparito.",
-     {"section": "mex-195", "km_from": 86.4, "status": "closed", "hours": 24}),
+     {"section": ROAD, "km_from": 86.4, "status": "closed", "hours": 24}),
     (at(20, 18), "https://www.facebook.com/share/p/1AAXLqeUFT/", "Paso provisional en la federal 195",
      "Paso provisional en un solo carril en el km 87, con trabajos de la SICT.",
-     {"section": "mex-195", "km_from": 87, "status": "one_lane", "hours": 24}),
+     {"section": ROAD, "km_from": 87, "status": "one_lane", "hours": 24}),
 ]
 
 

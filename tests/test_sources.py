@@ -22,8 +22,9 @@ intensas en Oaxaca y Chiapas; as&iacute; como lluvias fuertes en Puebla. Habr&aa
 
 
 def row(**changes):
-    return {"nes": "Chiapas", "nmun": "Nicolás Ruíz", "hloc": "20261219T06", "desciel": "Nublado",
-            "prec": "5.8", "probprec": "75", "temp": "18.4", **changes}
+    return {"nes": "Chiapas", "ides": "7", "nmun": "Nicolás Ruíz", "idmun": "58", "hloc": "20261219T06",
+            "desciel": "Nublado", "prec": "5.8", "probprec": "75", "temp": "18.4", "velvien": "12.0",
+            "dirvieng": "341.3", **changes}
 
 
 class Bulletins(unittest.TestCase):
@@ -49,10 +50,10 @@ class Bulletins(unittest.TestCase):
 class Hours(unittest.TestCase):
     def parse(self, rows, encoding="utf-8"):
         raw = gzip.compress(json.dumps(rows, ensure_ascii=False).encode(encoding))
-        return parse_hours(raw, ["Nicolás Ruíz"])["Nicolás Ruíz"]
+        return parse_hours(raw, ["07058"])["07058"]
 
     def test_both_encodings_keep_the_accents(self):
-        rows = [row(hloc="20261219T07"), row(), row(nes="Tabasco", probprec="99")]
+        rows = [row(hloc="20261219T07"), row(), row(nes="Tabasco", ides="27", probprec="99")]
         for encoding in ("utf-8", "latin-1"):
             with self.subTest(encoding):
                 hours = self.parse(rows, encoding)
@@ -60,16 +61,23 @@ class Hours(unittest.TestCase):
                 self.assertEqual(hours[0]["rain_chance"], 75)
 
     def test_a_long_file_is_read_in_pieces_without_losing_rows(self):
-        rows = [row(nes="Oaxaca") for _ in range(3000)]
+        rows = [row(nes="Oaxaca", ides="20") for _ in range(3000)]
         for i in range(48):
             rows.insert(i * 60, row(hloc=f"202612{19 + i // 24}T{i % 24:02}"))
         self.assertEqual(len(self.parse(rows)), 48)
+
+    def test_towns_of_other_states_and_a_missing_municipality(self):
+        rows = [row(nes="Tabasco", ides="27", idmun="4")] + [row(idmun=str(i)) for i in range(1, 12)]
+        wanted = ["27004", "07999", *(f"07{i:03}" for i in range(1, 12))]
+        hours = parse_hours(gzip.compress(json.dumps(rows).encode()), wanted)
+        self.assertEqual(hours["27004"][0]["wind"], 12)
+        self.assertNotIn("07999", hours)  # one too new for the weather service does not break the rest
 
     def test_problems_are_reported_not_ignored(self):
         broken = gzip.compress(json.dumps([row(prec="x")]).encode())
         for raw in (b"<html>", b"[{}]", b"[]", b"\x1f\x8bnot gzip", broken):
             with self.subTest(raw), self.assertRaises(SourceChanged):
-                parse_hours(raw, ["Nicolás Ruíz"])
+                parse_hours(raw, ["07058"])
 
 
 class Fronts(unittest.TestCase):

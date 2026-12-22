@@ -1,5 +1,4 @@
 """Turn the "km 86+400" of an official notice into a point on the map."""
-import json
 import math
 import re
 from bisect import bisect_right
@@ -22,58 +21,58 @@ def metres_between(a, b):
 
 
 class Road:
-    def __init__(self, data):
-        self.code, self.name, self.posts = data["code"], data["name"], data["posts"]
-        self.line = data["line"]
+    """A section of road: its line and its posts, [[metres from the start, km], ...]."""
+
+    def __init__(self, line, metres, posts=()):
+        self.line, self.metres = line, metres
         self._at = [0.0]
-        for a, b in zip(self.line, self.line[1:]):
+        for a, b in zip(line, line[1:]):
             self._at.append(self._at[-1] + metres_between(a, b))
-        # The posts were measured on a projected map; rescale to this line.
-        self._scale = self._at[-1] / data["length_m"]
+        # The metres were measured before simplifying the line.
+        self._scale = self._at[-1] / metres
+        # The kilometres may fall along the section: with this sign they always grow.
+        self._sign = -1 if posts and posts[-1][1] < posts[0][1] else 1
+        self._posts = [m for m, _ in posts]
+        self._kms = [self._sign * km for _, km in posts]
+        self.span = tuple(sorted(self.km_at(m) for m in (0, metres))) if posts else None
 
-    @classmethod
-    def load(cls, path):
-        with open(path, encoding="utf-8") as file:
-            return cls(json.load(file))
-
-    def _point_at(self, metres):
-        i = min(max(bisect_right(self._at, metres) - 1, 0), len(self.line) - 2)
+    def point_at(self, metres):
+        at = metres * self._scale
+        i = min(max(bisect_right(self._at, at) - 1, 0), len(self.line) - 2)
         a, b = self.line[i], self.line[i + 1]
         length = self._at[i + 1] - self._at[i]
-        t = (metres - self._at[i]) / length if length else 0
-        return a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-
-    def metres_at(self, km):
-        """Distance along the road of a kilometre, or None outside the known posts."""
-        kms = [post["km"] for post in self.posts]
-        if not kms[0] <= km <= kms[-1]:
-            return None
-        i = min(bisect_right(kms, km) - 1, len(kms) - 2)
-        low, high = self.posts[i], self.posts[i + 1]
-        t = (km - low["km"]) / (high["km"] - low["km"])
-        return low["at_m"] + (high["at_m"] - low["at_m"]) * t
+        t = min(1, (at - self._at[i]) / length) if length else 0
+        return [round(a[0] + (b[0] - a[0]) * t, 6), round(a[1] + (b[1] - a[1]) * t, 6)]
 
     def stretch(self, start_m, end_m):
         """The line between two distances along the road."""
-        start, end = sorted((start_m * self._scale, end_m * self._scale))
-        inside = [p for p, at in zip(self.line, self._at) if start < at < end]
-        return [list(self._point_at(start)), *inside, list(self._point_at(end))]
+        start, end = sorted((start_m, end_m))
+        inside = [p for p, at in zip(self.line, self._at) if start * self._scale < at < end * self._scale]
+        return [self.point_at(start), *inside, self.point_at(end)]
 
-    def locate(self, km):
-        """Place a kilometre between its two nearest posts.
+    def km_at(self, metres):
+        """The kilometre at a distance along the road. Past the last post, the real distance counts."""
+        i = min(max(bisect_right(self._posts, metres) - 1, 0), len(self._posts) - 2)
+        (m0, m1), (k0, k1) = self._posts[i:i + 2], self._kms[i:i + 2]
+        if m0 <= metres <= m1:
+            return self._sign * (k0 + (k1 - k0) * (metres - m0) / (m1 - m0))
+        return self._sign * (k0 + (metres - m0) / 1000 if metres < m0 else k1 + (metres - m1) / 1000)
 
-        Returns None outside the known posts: better no point than a made-up one.
-        `approximate` is True when a post is missing between the two used.
+    def metres_at(self, km):
+        """(distance along the road, whether it is approximate) of a kilometre, or None if it is not here.
+
+        It is approximate if a post is missing on either side. Outside the section
+        there is no point: better none than a made-up one.
         """
-        metres = self.metres_at(km)
-        if metres is None:
+        if not self.span or not self.span[0] - .02 <= km <= self.span[1] + .02:
             return None
-        kms = [post["km"] for post in self.posts]
-        i = min(bisect_right(kms, km) - 1, len(kms) - 2)
-        low, high = self.posts[i], self.posts[i + 1]
-        lon, lat = self._point_at(metres * self._scale)
-        return {
-            "lon": round(lon, 6), "lat": round(lat, 6),
-            "between_posts": [low["km"], high["km"]],
-            "approximate": km not in (low["km"], high["km"]) and high["km"] - low["km"] > 1,
-        }
+        km *= self._sign
+        i = bisect_right(self._kms, km) - 1
+        if i < 0 or km > self._kms[-1]:
+            near = 0 if i < 0 else -1
+            found = self._posts[near] + (km - self._kms[near]) * 1000, True
+        else:
+            i = min(i, len(self._kms) - 2)
+            (m0, m1), (k0, k1) = self._posts[i:i + 2], self._kms[i:i + 2]
+            found = m0 + (m1 - m0) * (km - k0) / (k1 - k0), km not in (k0, k1) and k1 - k0 > 1
+        return min(max(found[0], 0), self.metres), found[1]

@@ -1,16 +1,15 @@
 import unittest
-from pathlib import Path
 
 from tramo.kilometre import Road, find_kms, metres_between
+from tramo.trips import Trips
 
-DATA = Path(__file__).parent.parent / "data"
-ROAD = Road.load(DATA / "mex-195.json")
-TOLL_ROAD = Road.load(DATA / "mex-190-cuota.json")
+TRIPS = Trips()
+ROAD = "federal-195-villahermosa-escopetazo"
+TOLL_ROAD = "autopista-tuxtla-gutierrez-san-cristobal-de-las-casas"
 
 
-def point(km):
-    place = ROAD.locate(km)
-    return place["lon"], place["lat"]
+def point(km, road=ROAD):
+    return TRIPS.place(road, km)["point"]
 
 
 class FindKms(unittest.TestCase):
@@ -42,37 +41,49 @@ class RealCase(unittest.TestCase):
         self.assertLess(metres_between(point(87), (-93.1032, 17.4642)), 100)
 
     def test_km_86_400_falls_between_both_posts(self):
-        place = ROAD.locate(86.4)
-        self.assertEqual(place["between_posts"], [86, 87])
-        self.assertFalse(place["approximate"])
+        self.assertFalse(TRIPS.place(ROAD, 86.4)["approximate"])
         self.assertAlmostEqual(metres_between(point(86), point(86.4)), 400, delta=100)
 
 
-class Limits(unittest.TestCase):
-    def test_missing_posts_are_flagged(self):
-        self.assertTrue(ROAD.locate(79)["approximate"])
-        self.assertFalse(ROAD.locate(83)["approximate"])
+class Posts(unittest.TestCase):
+    # A straight road to the east, 5 km long, with the kilometres falling and post 8 missing.
+    LINE = [(-93, 17), (-93 + 5000 / (111320 * .9563), 17)]
+    ROAD = Road(LINE, 5000, [[500, 10], [1500, 9], [3500, 7], [4500, 6]])
 
-    def test_outside_the_known_posts_there_is_no_point(self):
-        self.assertIsNone(ROAD.locate(5))
-        self.assertIsNone(ROAD.locate(900))
+    def at(self, km):
+        metres, approximate = self.ROAD.metres_at(km)
+        return round(metres), approximate
 
-    def test_last_post(self):
-        self.assertEqual(ROAD.locate(254)["between_posts"], [253, 254])
+    def test_between_two_posts_in_a_row_it_is_exact(self):
+        self.assertEqual(self.at(9.5), (1000, False))
+        self.assertEqual(self.at(7), (3500, False))
+
+    def test_a_missing_post_is_flagged(self):
+        self.assertEqual(self.at(8), (2500, True))
+
+    def test_past_the_last_post_the_real_distance_counts(self):
+        self.assertEqual(self.ROAD.span, (5.5, 10.5))
+        self.assertEqual(self.at(10.2), (300, True))
+        self.assertEqual(self.at(5.6), (4900, True))
+
+    def test_outside_the_road_there_is_no_point(self):
+        self.assertIsNone(self.ROAD.metres_at(5))
+        self.assertIsNone(self.ROAD.metres_at(86.4))
+        self.assertIsNone(Road(self.LINE, 5000).metres_at(8))
 
 
 class TollRoad(unittest.TestCase):
     """Tuxtla - San Cristóbal, the toll road. The free one is also highway 190."""
 
     def test_it_covers_the_whole_toll_road(self):
-        kms = [post["km"] for post in TOLL_ROAD.posts]
-        self.assertEqual((kms[0], kms[-1]), (2, 44))
+        for km in (2, 25, 44):
+            self.assertEqual(TRIPS.place(TOLL_ROAD, km)["sections"][0][:9], "cuota-190")
 
     def test_post_25_is_missing_so_its_place_is_approximate(self):
-        self.assertTrue(TOLL_ROAD.locate(25)["approximate"])
+        self.assertTrue(TRIPS.place(TOLL_ROAD, 25)["approximate"])
 
     def test_the_free_road_kilometres_are_not_on_it(self):
-        self.assertIsNone(TOLL_ROAD.locate(60))
+        self.assertEqual(TRIPS.find("san-cristobal", "60")[1], [])
 
 
 if __name__ == "__main__":

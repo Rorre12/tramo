@@ -2,7 +2,7 @@ import { STATE, api, el, icon, when } from '/common.js'
 
 const $ = id => document.getElementById(id)
 const form = $('notice')
-let info = null, board = null, draft = null
+let info = null, board = null, draft = null, names = {}
 
 const say = text => { $('message').textContent = text }
 const option = (value, text) => el('option', { value }, text)
@@ -25,19 +25,32 @@ function fill(values = {}) {
   form.url.value = values.url ?? ''
   form.source.value = values.source ?? 'pc'
   form.published.value = toField(values.published_at ?? board.now)
-  form.section.value = values.section ?? ''
+  chooseRoad(values.section)
   form.km_from.value = kmText(values.km_from)
   form.km_to.value = kmText(values.km_to)
   form.status.value = values.status ?? ''
   form.hours.value = String(values.hours ?? 12)
   form.text.value = (values.text ?? '').slice(0, 400)
   form.event.value = String(values.event ?? '')
+}
+
+/** A road with posts can be chosen whole, giving the kilometre, or by one of its parts. */
+function chooseRoad(section) {
+  if (section) form.road.value = info.roads.find(r => r.id === section || r.parts.some(p => p.id === section))?.name ?? ''
+  else if (section === undefined) form.road.value = ''
+  const road = info.roads.find(r => r.name === form.road.value)
+  const parts = (road?.parts ?? []).map(p => option(p.id, p.kms ? `${p.name} (km ${Math.ceil(p.kms[0])} a ${Math.floor(p.kms[1])})` : p.name))
+  if (road && road.id !== road.parts[0].id) parts.unshift(option(road.id, 'Donde caiga el kilómetro'))
+  form.section.replaceChildren(...parts)
+  form.section.value = section || (parts[0]?.value ?? '')
   sectionChanged()
 }
 
 function sectionChanged() {
-  const section = info.sections.find(s => s.id === form.section.value)
-  $('kms').hidden = Boolean(section && !section.kms)
+  const road = info.roads.find(r => r.name === form.road.value)
+  const part = road?.parts.find(p => p.id === form.section.value)
+  $('kms').hidden = Boolean(part && !part.kms)
+  form.km_from.required = Boolean(road && !part)
   if ($('kms').hidden) form.km_from.value = form.km_to.value = ''
 }
 
@@ -51,14 +64,16 @@ function lists() {
         // Same road, still active: probably the next chapter of that event.
         const event = board.events.find(e => e.section === d.suggestion.section)?.event
         fill({ ...d, ...d.suggestion, draft: d.id, event })
-        form.scrollIntoView({ block: 'start' }); form.section.focus()
+        form.scrollIntoView({ block: 'start' }); form.road.focus()
       } }, 'Revisar'),
       el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api(`/drafts/${d.id}/dismiss`, {}), 'Descartado.') }, 'Descartar'))))
     : [el('p', {}, 'Nada por revisar.')])
   $('published-list').replaceChildren(...board.events.length ? board.events.map(e => {
     const sent = info.deliveries[e.id] ?? {}
     return el('article', { class: 'card' }, el('h3', { class: `state ${e.state}` }, icon(e.state), STATE[e.state]),
-      el('p', {}, e.where), el('p', { class: 'small' }, `${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
+      el('p', {}, e.where),
+      el('p', { class: 'small' }, e.trips.length ? `Afecta a: ${e.trips.map(t => names[t]).join(', ')}.` : 'No afecta el camino habitual a ningún destino.'),
+      el('p', { class: 'small' }, `${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
       el('div', { class: 'actions' },
         el('button', { type: 'button', class: 'quiet', onclick: () => { fill({ ...e, url: '', text: '', status: '', published_at: board.now, source: e.source_id, km_to: e.km_to }); form.url.focus() } }, 'Actualizar'),
         withdrawButton(e)))
@@ -85,7 +100,9 @@ function withdrawButton(event) {
 
 async function load() {
   try {
-    [info, board] = await Promise.all([api('/editor'), api('/board')])
+    let places
+    ;[info, board, places] = await Promise.all([api('/editor'), api('/board'), api('/places')])
+    names = Object.fromEntries(places.places.map(p => [p.id, p.name]))
   } catch (error) {
     if (error.status !== 401) return say(error.message)
     $('login').hidden = false; $('work').hidden = $('tools').hidden = true
@@ -94,9 +111,9 @@ async function load() {
   $('login').hidden = true; $('work').hidden = $('tools').hidden = false
   $('replay').hidden = $('advance').hidden = !board.replay
   $('check').hidden = board.replay
-  const kept = { section: form.section.value, status: form.status.value, source: form.source.value, event: form.event.value }
+  const kept = { status: form.status.value, source: form.source.value, event: form.event.value }
   form.source.replaceChildren(...Object.entries(info.sources).map(([id, name]) => option(id, name)))
-  form.section.replaceChildren(option('', 'Elige el tramo'), ...info.sections.map(s => option(s.id, `${s.name} (${s.trips.join(' y ')})`)))
+  $('roads').replaceChildren(...info.roads.map(r => el('option', { value: r.name })))
   form.status.replaceChildren(option('', 'Elige el estado'), ...Object.entries(info.statuses).map(([id, name]) => option(id, name)))
   form.event.replaceChildren(option('', 'No, es nuevo'), ...board.events.map(e => option(e.event, `${STATE[e.state]}: ${e.where}`)))
   if (!form.published.value) fill()
@@ -132,6 +149,7 @@ form.addEventListener('submit', async event => {
   if (published) { fill(); setTimeout(load, 2500) }
   $('publish').disabled = false
 })
+form.road.addEventListener('input', () => chooseRoad(null))
 form.section.addEventListener('change', sectionChanged)
 $('clear').addEventListener('click', () => fill())
 $('check').addEventListener('click', () => { say('Leyendo...'); act(() => api('/sources/check', {}), r => r.bulletins.error ? `Protección Civil: ${r.bulletins.error}` : 'Leído.') })

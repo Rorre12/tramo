@@ -15,7 +15,7 @@ def hour_at(hours, moment):
     return hours[i] if i >= 0 and moment < hours[i]["at"] + HOUR else None
 
 
-def departures(trip, forecast, now):
+def departures(way, forecast, now):
     """For each departure hour, the worst rain met on the way.
 
     Leaving at 6:00, Bochil is reached at about 7:20: that is the hour that counts
@@ -26,14 +26,14 @@ def departures(trip, forecast, now):
     for start in (first + i * HOUR for i in range(AHEAD)):
         leaving = max(start, now)
         met = []
-        for stop in trip["stops"]:
-            hour = hour_at(forecast.get(stop["municipality"], []), leaving + stop["minutes"] * 60)
+        for stop in way["stops"]:
+            hour = hour_at(forecast.get(stop["forecast"], []), leaving + stop["minutes"] * 60)
             if hour is None:
                 break
             met.append((hour["rain_chance"], hour["rain_mm"], stop["name"]))
         else:
             chance, mm, name = max(met)
-            found.append({"at": start, "arrive": leaving + trip["minutes"] * 60,
+            found.append({"at": start, "arrive": leaving + way["minutes"] * 60,
                           "rain_chance": chance, "rain_mm": mm, "worst": name if chance else None})
     return found
 
@@ -64,10 +64,29 @@ def current_front(front, now):
     return {**front, "mentions": mentions} if mentions else None
 
 
-def along(trip, forecast, now):
-    """What the page shows for a trip."""
-    options = departures(trip, forecast, now)
-    return {"departures": options, "days": by_day(options), "stops": [
-        {"name": s["name"], "km": s["km"], "hours": [h for h in forecast.get(s["municipality"], [])
-                                                     if h["at"] > now - HOUR][:AHEAD]}
-        for s in trip["stops"]]}
+def hourly(hours, now, *fields):
+    """{"rain_chance": [now, in an hour, ...], ...}, with None where there is no forecast."""
+    first = now - now % HOUR
+    at = {h["at"]: h for h in hours}
+    found = [at.get(first + i * HOUR, {}) for i in range(AHEAD)]
+    return {field: [h.get(field) for h in found] for field in fields}
+
+
+def along(way, forecast, now):
+    """What the page shows for one way to a place."""
+    options = departures(way, forecast, now)
+    return {"from": now - now % HOUR, "departures": options, "days": by_day(options), "stops": [
+        hourly(forecast.get(s["forecast"], []), now, "rain_chance", "rain_mm", "temp", "sky", "wind", "wind_from")
+        for s in way["stops"]]}
+
+
+def everywhere(trips, forecast, now):
+    """The rain of the whole state: the worst on the usual way to each place, by departure hour,
+    and the one of each municipality, by hour. For the list of places and the map."""
+    first = now - now % HOUR
+    places = {}
+    for place in trips.by_id:
+        chance = {o["at"]: o["rain_chance"] for o in departures(trips.usual(place), forecast, now)}
+        places[place] = [chance.get(first + i * HOUR) for i in range(AHEAD)]
+    return {"from": first, "places": places, "municipalities": {
+        code: hourly(hours, now, "rain_chance", "rain_mm") for code, hours in forecast.items()}}

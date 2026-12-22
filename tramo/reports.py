@@ -21,7 +21,7 @@ def on_screen(store, trips, now):
     """Reports still alive, grouped: '2 people, closed, near Bochil'."""
     groups = {}
     for report in store.reports_since(now - LIFE):
-        stop = trips.by_id[report["trip"]]["stops"][report["stop"]]
+        stop = trips.usual(report["trip"])["stops"][report["stop"]]
         group = groups.setdefault((report["trip"], report["stop"], report["kind"]), {
             "trip": report["trip"], "kind": report["kind"], "text": KINDS[report["kind"]],
             "near": stop["name"], "km": stop["km"], "point": [stop["lon"], stop["lat"]],

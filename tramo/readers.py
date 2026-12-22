@@ -47,8 +47,7 @@ class Readers:
                                      {"km_from": bulletin["kms"][0]} if len(bulletin["kms"]) == 1 else {})
 
     def read_forecast(self):
-        names = sorted({m for trip in self.trips.all for m in trip["municipalities"]})
-        self.hours = sources.parse_hours(self.fetch(sources.HOURS), names)
+        self.hours = sources.parse_hours(self.fetch(sources.HOURS), self.trips.forecast_codes())
 
     def read_front(self):
         self.front = sources.parse_front(self.fetch(sources.FRONTS).decode("utf-8"))
