@@ -14,26 +14,42 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 
 ## What works today
 
-- Placing a kilometre written in a notice ("km 86+400") on highway 195 and on the Tuxtla - San Cristóbal toll road, using INEGI's kilometre posts. If posts are missing nearby, the point is flagged as approximate; outside the known posts, it returns no point.
-- Reading the two official sources that can be read automatically: Civil Protection Chiapas bulletins, with the sentences that mention roads, and the daily forecast by municipality from the national weather service (SMN). Try it with `python -m tramo.sources`. If a page changes, it reports it instead of returning nothing.
-- Sending a message through the Telegram bot: `python -m tramo.telegram` answers the last person who wrote to it. Needs a token in `.env`.
+It runs on your own computer; it is not on the internet yet.
 
-A limit we found: none of the 15 latest bulletins gives a kilometre. Urgent closures are announced on social media, which we do not scrape, so a person will enter those with a link to the official post.
+- **Map of four trips from Tuxtla Gutiérrez**: San Cristóbal de las Casas, Cintalapa, Villaflores and Pichucalco. Type "km 86+400" and it lands on the road, using INEGI's kilometre posts. Where posts are missing nearby the place is marked as approximate; outside the known posts there is no point.
+- **Notices with their source.** Each one has a link to an official post, its time and an expiry. A trip without notices says so, and never says "open". An expired closure becomes "unconfirmed", not "open".
+- **Editor panel** (`/editor`). None of the 15 latest bulletins we read gave a kilometre: urgent closures are announced on social media, which we do not scrape. So a person enters them, and a notice without a link to an official site is rejected. The link proves the site, not the account: checking who posted it is the editor's job.
+- **Readers** of Civil Protection bulletins and the national weather service (SMN) forecast. Bulletins about roads wait in the panel; nothing is published by itself. If a page changes or fails, it is shown.
+- **Telegram bot**: follow a trip, receive only its notices, and leave with `/baja`, which deletes your data. A notice withdrawn by mistake is corrected with whoever received it.
+- **Public API**: `/api/notices` and `/api/board`; documentation at `/docs`.
 
-Not built yet: the map, the notice API, the editor panel and the route subscriptions in Telegram. Two of the four planned routes have road data.
+Known gaps: the streets that leave each town have no kilometre posts, several posts are missing in INEGI's data, and the trip to Cintalapa follows the free highway 190, not the toll road.
+
+## Run it
+
+Tested with Python 3.14.
+
+```
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt      (on Linux or macOS: .venv/bin/pip)
+.venv\Scripts\python -m tramo.server --replay
+```
+
+Open http://127.0.0.1:8000. `--replay` relives the closure of 8 December 2026: the two official posts wait in the editor's inbox at the time they came out. Without it, Tramo reads today's sources.
+
+Copy `.env.example` to `.env` to set the panel password and, if you want the bot, its token.
 
 ## Run the tests
 
-Nothing to install (tested with Python 3.14):
-
 ```
-python -m unittest -v
+.venv\Scripts\pip install -r requirements-test.txt
+.venv\Scripts\python -m unittest
 ```
 
-To rebuild the files in `data/`, download the [Red Nacional de Caminos 2026](https://www.inegi.org.mx/programas/rnc/) (GeoPackage), run `pip install -r requirements-data.txt` and see the usage at the top of `scripts/extract_road.py`.
+To rebuild the files in `data/`, download the [Red Nacional de Caminos 2026](https://www.inegi.org.mx/programas/rnc/) (GeoPackage), run `pip install -r requirements-data.txt` and see the usage at the top of `scripts/extract_road.py` and then `scripts/build_trips.py`.
 
 ## Data and licence
 
-Road data: INEGI, Red Nacional de Caminos 2026, under INEGI's [terms of free use](https://www.inegi.org.mx/inegi/terminos.html). Bulletins: Protección Civil Chiapas. Forecast: SMN-CONAGUA. Tramo is not affiliated with any of them.
+Road data: INEGI, Red Nacional de Caminos 2026, under INEGI's [terms of free use](https://www.inegi.org.mx/inegi/terminos.html). Bulletins: Protección Civil Chiapas. Forecast: SMN-CONAGUA. Base map: OpenFreeMap, OpenMapTiles and OpenStreetMap contributors. Map library: MapLibre GL JS (BSD-3-Clause, included in `web/vendor`). Icons: Lucide (ISC). Tramo is not affiliated with any of them.
 
 Code: MIT. See also [PRIOR_WORK.md](PRIOR_WORK.md) and [AI_USAGE.md](AI_USAGE.md).
