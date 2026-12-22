@@ -262,7 +262,8 @@ class Telegram(unittest.TestCase):
         self.assertIn("Espera 10 minutos", [p["text"] for m, p in bot.api.calls if m == "answerCallbackQuery"][1])
         bot.clock.time += reports.WAIT
         self.press(bot, 1, "pichucalco:clear:4", "rep")
-        self.assertEqual(len(reports.on_screen(self.store, TRIPS, bot.clock.now())), 2)
+        shown = reports.on_screen(self.store, TRIPS, bot.clock.now())
+        self.assertEqual([(g["kind"], g["people"]) for g in shown], [("clear", 1), ("closed", 1)])  # they changed their mind
         self.assertEqual(reports.on_screen(self.store, TRIPS, NOW + 2 * reports.LIFE), [])
 
     def test_leaving_deletes_my_reports(self):

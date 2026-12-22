@@ -100,8 +100,11 @@ class Store:
     # Reports of travellers
 
     def add_report(self, chat, trip, stop, kind, at):
-        self._write("INSERT INTO reports (chat, trip, stop, kind, at) VALUES (?, ?, ?, ?, ?)",
-                    chat, trip, stop, kind, at)
+        """The newest report of a person replaces the previous one of that trip."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM reports WHERE chat = ? AND trip = ?", (chat, trip))
+            self._db.execute("INSERT INTO reports (chat, trip, stop, kind, at) VALUES (?, ?, ?, ?, ?)",
+                             (chat, trip, stop, kind, at))
 
     def last_report(self, chat):
         return self._read("SELECT MAX(at) AS at FROM reports WHERE chat = ?", chat)[0]["at"]
