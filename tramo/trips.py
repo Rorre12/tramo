@@ -14,6 +14,7 @@ from functools import lru_cache
 
 from tramo.config import ROOT
 from tramo.kilometre import Road, find_kms
+from tramo.mountains import Mountains
 
 RELIEF = 160          # steps of the relief of a trip
 SMALL_RELIEF = 32     # steps of the one in the list of places
@@ -42,6 +43,8 @@ def both(a, b):
 class Trips:
     def __init__(self, path=ROOT / "data" / "state.json"):
         data = json.loads(path.read_text(encoding="utf-8"))
+        self.mountains = Mountains(path.with_name("heights.json"))
+        self.municipalities = json.loads(path.with_name("municipalities.json").read_text(encoding="utf-8"))
         self.all, self.sections, self.credits = data["places"], data["sections"], data["credits"]
         self.by_id = {p["id"]: p for p in self.all}
         self.roads = {s["id"]: Road(s["line"], s["metres"], s["posts"]) for s in self.sections.values()}
@@ -110,6 +113,7 @@ class Trips:
         return {"steps": steps, "km": round(metres / 1000), "minutes": round(minutes),
                 "toll_km": round(toll / 1000), "dirt_km": round(dirt / 1000), "line": line,
                 "stops": self._stops(place, towns, line, metres, minutes), "relief": resample(relief, RELIEF),
+                "mountains": self.mountains.beside(Road(line, metres)),
                 "floods": sorted(floods.values(), key=lambda f: f["km"]), "alone": alone, "parts": parts}
 
     def _stops(self, place, towns, line, metres, minutes):
@@ -185,7 +189,7 @@ class Trips:
         found = []
         for p in self.all:
             way = self.usual(p["id"])
-            found.append({**{k: p[k] for k in ("id", "name", "region", "also", "lon", "lat")},
+            found.append({**{k: p[k] for k in ("id", "name", "region", "also", "people", "lon", "lat")},
                           "km": way["km"], "minutes": way["minutes"], "toll": way["toll_km"] > 0,
                           "by": via(way, self.sections),
                           "relief": [z for _, z in resample([(km * 1000, z) for km, z in way["relief"]], SMALL_RELIEF)]})
@@ -204,6 +208,16 @@ class Trips:
         return {name: p["id"] for p in reversed(self.all)
                 for name in map(fold, (p["name"], *p["also"].split(","))) if name}
 
+    @lru_cache(maxsize=1)
+    def _words(self):
+        """{"jaltenango": ["jaltenango"], "amatenango": ["amatenango del valle", ...]}: names and their long words."""
+        words = {name: [name] for name in self._names()}
+        for name in self._names():
+            for word in name.split():
+                if len(word) > 4:
+                    words.setdefault(word, []).append(name)
+        return words
+
     def search(self, text, limit=6):
         """Places whose name is like the text, the closest first."""
         text, ranked = fold(text), {}
@@ -215,8 +229,9 @@ class Trips:
             if rank is not None:
                 ranked[place] = min(rank, ranked.get(place, 9))
         if not ranked:  # a typo
-            for i, name in enumerate(get_close_matches(text, self._names(), limit, .7)):
-                ranked.setdefault(self._names()[name], i)
+            for i, word in enumerate(get_close_matches(text, self._words(), limit, .7)):
+                for name in self._words()[word]:
+                    ranked.setdefault(self._names()[name], i)
         return sorted(ranked, key=lambda p: (ranked[p], fold(self.by_id[p]["name"])))[:limit]
 
     # Notices

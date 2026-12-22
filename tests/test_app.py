@@ -83,6 +83,18 @@ class TripData(unittest.TestCase):
         self.assertAlmostEqual(relief[0][1], 530, delta=60)     # Tuxtla
         self.assertAlmostEqual(relief[-1][1], 2120, delta=60)   # San Cristóbal
 
+    def test_the_mountains_beside_the_road(self):
+        # The way to San Cristóbal leaves the Tzontehuitz range, over 2,500 m, on its left.
+        near, middle, far = TRIPS.usual("san-cristobal")["mountains"]["bands"]
+        self.assertEqual((len(near), len(middle), len(far)), (64, 64, 64))
+        self.assertGreater(max(near + middle), 2300)
+        self.assertEqual(TRIPS.mountains.top(-60, 10), 0)  # outside of the grid
+
+    def test_every_municipality_is_on_the_map(self):
+        areas = {a["id"] for a in TRIPS.municipalities["areas"]}
+        self.assertEqual(len(areas), 124)
+        self.assertLessEqual({c for c in TRIPS.forecast_codes() if c[:2] == "07"}, areas)
+
     def test_the_real_case_is_on_the_trip_to_pichucalco(self):
         kms, places = TRIPS.find("pichucalco", "km 86+400")
         self.assertEqual((kms, len(places)), ([86.4], 1))
@@ -140,7 +152,8 @@ class Search(unittest.TestCase):
     def test_as_people_write_it(self):
         for text, place in {"pichucalco": "pichucalco", "San Cris": "san-cristobal", "SCLC": "san-cristobal",
                             "coita": "ocozocoautla", "comitan de dominguez": "comitan", "palenqe": "palenque",
-                            "voy a Tonalá": "tonala", "angel albino corzo": "jaltenango"}.items():
+                            "voy a Tonalá": "tonala", "angel albino corzo": "jaltenango",
+                            "ocozocuautla": "ocozocoautla", "benemerto": "benemerito-de-las-americas"}.items():
             with self.subTest(text):
                 self.assertEqual(TRIPS.search(text)[0], place)
 
@@ -427,7 +440,7 @@ class Weather(unittest.TestCase):
 
     def forecast(self, rain=lambda town, hour: 0, hours=48):
         return {town: [{"at": self.MIDNIGHT + h * HOUR, "rain_chance": rain(town, h), "rain_mm": 1.0, "temp": 20,
-                        "sky": "", "wind": 5, "wind_from": 90} for h in range(hours)] for town in TRIPS.forecast_codes()}
+                        "sky": "", "wind": 5, "wind_from": 90, "humidity": 80} for h in range(hours)] for town in TRIPS.forecast_codes()}
 
     def test_the_hour_that_counts_is_when_each_town_is_reached(self):
         options = departures(self.TRIP, self.forecast(lambda t, h: 90 if (t, h) == (self.HERE, 12) else 0),
@@ -461,8 +474,8 @@ class Weather(unittest.TestCase):
 
     def test_the_rain_of_the_whole_state(self):
         rain = everywhere(TRIPS, self.forecast(lambda t, h: 90 if (t, h) == (self.HERE, 12) else 0), self.MIDNIGHT)
-        self.assertEqual(rain["places"]["pichucalco"][8:11], [0, 90, 0])
-        self.assertEqual(rain["places"]["san-cristobal"][:3], [0, 0, 0])
+        self.assertEqual(rain["places"]["pichucalco"]["rain_chance"][8:11], [0, 90, 0])
+        self.assertEqual(rain["places"]["san-cristobal"]["rain_chance"][:3], [0, 0, 0])
         self.assertEqual(rain["municipalities"][self.HERE]["rain_chance"][11:14], [0, 90, 0])
         self.assertEqual(len(rain["places"]), 123)
 
@@ -563,6 +576,7 @@ class WholeJourney(unittest.TestCase):
         self.assertGreater(len(self.web.get("/api/network").json()["sections"]), 300)
         self.assertEqual(set(self.web.get("/api/rain").json()["places"]), set(TRIPS.by_id))
         self.web.post("/api/login", json={"password": "secreta"})
+        self.assertEqual(len(self.web.get("/api/municipalities").json()["areas"]), 124)
         roads = self.web.get("/api/editor").json()["roads"]
         self.assertIn(ROAD, [r["id"] for r in roads])
 

@@ -104,7 +104,8 @@ def parse_hours(raw, municipalities):
                     days[code][at] = {
                         "at": at, "rain_chance": float(row["probprec"]), "rain_mm": float(row["prec"]),
                         "temp": float(row["temp"]), "sky": row["desciel"],
-                        "wind": float(row["velvien"]), "wind_from": float(row["dirvieng"])}
+                        "wind": float(row["velvien"]), "wind_from": float(row["dirvieng"]),
+                        "humidity": float(row["hr"])}
     except (KeyError, TypeError, ValueError, zlib.error) as error:
         raise SourceChanged(f"unexpected SMN forecast: {error!r}") from error
     missing = [code for code, rows in days.items() if not rows]

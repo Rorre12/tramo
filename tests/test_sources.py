@@ -23,7 +23,7 @@ intensas en Oaxaca y Chiapas; as&iacute; como lluvias fuertes en Puebla. Habr&aa
 
 def row(**changes):
     return {"nes": "Chiapas", "ides": "7", "nmun": "Nicolás Ruíz", "idmun": "58", "hloc": "20261219T06",
-            "desciel": "Nublado", "prec": "5.8", "probprec": "75", "temp": "18.4", "velvien": "12.0",
+            "desciel": "Nublado", "prec": "5.8", "probprec": "75", "temp": "18.4", "hr": "88.1", "velvien": "12.0",
             "dirvieng": "341.3", **changes}
 
 

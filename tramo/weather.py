@@ -76,17 +76,14 @@ def along(way, forecast, now):
     """What the page shows for one way to a place."""
     options = departures(way, forecast, now)
     return {"from": now - now % HOUR, "departures": options, "days": by_day(options), "stops": [
-        hourly(forecast.get(s["forecast"], []), now, "rain_chance", "rain_mm", "temp", "sky", "wind", "wind_from")
+        hourly(forecast.get(s["forecast"], []), now, "rain_chance", "rain_mm", "temp", "sky", "wind", "wind_from", "humidity")
         for s in way["stops"]]}
 
 
 def everywhere(trips, forecast, now):
     """The rain of the whole state: the worst on the usual way to each place, by departure hour,
     and the one of each municipality, by hour. For the list of places and the map."""
-    first = now - now % HOUR
-    places = {}
-    for place in trips.by_id:
-        chance = {o["at"]: o["rain_chance"] for o in departures(trips.usual(place), forecast, now)}
-        places[place] = [chance.get(first + i * HOUR) for i in range(AHEAD)]
-    return {"from": first, "places": places, "municipalities": {
-        code: hourly(hours, now, "rain_chance", "rain_mm") for code, hours in forecast.items()}}
+    fields = "rain_chance", "rain_mm"
+    return {"from": now - now % HOUR,
+            "places": {p: hourly(departures(trips.usual(p), forecast, now), now, *fields) for p in trips.by_id},
+            "municipalities": {code: hourly(hours, now, *fields) for code, hours in forecast.items()}}

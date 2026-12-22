@@ -118,6 +118,12 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         response.headers["Cache-Control"] = "max-age=300"
         return trips.network()
 
+    @app.get("/api/municipalities")
+    def get_municipalities(response: Response):
+        """Their simplified limits, to paint the rain of each one on the map."""
+        response.headers["Cache-Control"] = "max-age=300"
+        return trips.municipalities
+
     # What changes with the hour
 
     @app.get("/api/board")
