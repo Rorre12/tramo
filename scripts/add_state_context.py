@@ -27,7 +27,7 @@ from PIL import Image
 
 from build_state import OUT, to_m
 
-USER_AGENT = "Tramo/0.4 (+https://github.com/Rorre12/tramo)"
+USER_AGENT = "Mozilla/5.0 (compatible; map-builder/1.0)"
 DEM = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{}/{}/{}.png"
 ZOOM = 11        # about 70 m per pixel here
 STEP_M = 250     # one altitude every 250 m of road
@@ -129,7 +129,7 @@ def main():
                               for a, p in floods if line.distance(p) <= FLOOD_DISTANCE_M), key=lambda f: f["m"])
     people = municipalities(cache)
     for p in data["places"]:
-        p["people"] = people[p["forecast"]]
+        p["people"] = people[p["town"][:5]]
     grid = heights(sections, cache)
     data["credits"] = {"roads": "INEGI, Red Nacional de Caminos 2026", "people": "INEGI, Censo de Población y Vivienda 2020",
                        "relief": "Terrain Tiles (INEGI, Continental relief)", "floods": "Atlas Nacional de Riesgos, CENAPRED, 2018",

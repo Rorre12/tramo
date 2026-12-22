@@ -32,7 +32,8 @@ TILES = "https://tiles.openfreemap.org"
 RELIEF = "https://s3.amazonaws.com/elevation-tiles-prod/"
 MAPS = f"{TILES} {RELIEF} {GIBS}/"
 CSP = (f"default-src 'self'; connect-src 'self' {MAPS}; img-src 'self' data: blob: {MAPS}; "
-       "style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; frame-ancestors 'none'")
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+       "worker-src 'self' blob:; frame-ancestors 'none'")
 mimetypes.add_type("text/javascript", ".mjs")  # Windows may not know it
 
 
@@ -167,7 +168,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     @app.get("/api/rain")
     def get_rain():
         """Rain by hour on the way to every place and in every municipality."""
-        return everywhere(trips, readers.hours, clock.now())
+        now = clock.now()
+        return everywhere(trips, readers.hours, now, frozenset(closed(board(store, trips, now)["events"])))
 
     @app.get("/api/sky")
     def get_sky():

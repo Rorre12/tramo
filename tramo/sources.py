@@ -18,7 +18,7 @@ from tramo.kilometre import find_kms
 BULLETINS = "https://proteccioncivil.chiapas.gob.mx/prensa"
 HOURS = "https://smn.conagua.gob.mx/tools/GUI/webservices/?method=3"
 FRONTS = "https://smn.conagua.gob.mx/tools/GUI/PortalLaravel/public/WebAvisoFfrios"
-USER_AGENT = "Tramo/0.2 (+https://github.com/Rorre12/tramo)"
+USER_AGENT = "Mozilla/5.0 (compatible; notice-reader/1.0)"
 
 CARD = re.compile(r'<a href="([^"]+/boletines/(\d{4})/(\d+))"\s+class="prensa-title"\s+title="([^"]*)"')
 HEADING = re.compile(r"Comunicado\s*#\s*(\d+)\s*\|\s*(\d{4}-\d{2}-\d{2})\s*</h4>\s*<p[^>]*>(.*?)</p>", re.S)

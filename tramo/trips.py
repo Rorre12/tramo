@@ -21,6 +21,7 @@ SMALL_RELIEF = 32     # steps of the one in the list of places
 AROUND_M = 500        # road shown at each side of a notice about one point
 REALLY_OTHER = .7     # another way is offered if it shares less than this with the usual one
 GAP_MIN = 15          # between two towns of a way, unless they are municipal seats
+MANY = 1000           # people without another road, to show it on the map of the state
 NEAR_DEG = .04        # about 4 km: closer than this, a way "goes through" a town
 
 
@@ -158,6 +159,13 @@ class Trips:
             steps.append(step)
         return tuple(reversed(steps))
 
+    def advised(self, place_id, closed=()):
+        """The usual way or, if something on it is closed, the detour. The usual one too if there is no other."""
+        usual = self.by_id[place_id]["routes"][0]
+        if not set(closed).isdisjoint(s.lstrip("-") for s in usual):
+            usual = self.detour(place_id, closed) or usual
+        return self.route(place_id, usual)
+
     def options(self, place_id, closed=()):
         """The ways worth showing: the usual one, the best without closures and the really different ones."""
         usual, *others = self.by_id[place_id]["routes"]
@@ -197,9 +205,22 @@ class Trips:
 
     @lru_cache(maxsize=1)
     def network(self):
-        """Every road of the usual trips as thin lines: [{"id", "toll", "trips", "line"}, ...]."""
+        """For the map of the state: every road of the usual trips as a thin line, where the
+        Atlas says that they flood and where they are the only road for many people."""
+        floods, alone = {}, []
+        for key in self._users:
+            section, road = self.sections[key], self.roads[key]
+            for f in section["floods"]:
+                point = road.point_at(f["m"])
+                floods.setdefault((f["name"], f["water"], *(round(v, 2) for v in point)),
+                                  {"name": f["name"], "water": f["water"], "point": point})
+            alone += [{"line": thin(road.stretch(a, b)), "people": people, "places": places, "names": names,
+                       "paved": kind == "alone_paved"}
+                      for kind in ("alone_paved", "alone") for a, b, people, places, names in section[kind]
+                      if people >= MANY]
         return {"sections": [{"id": s, "toll": self.sections[s]["toll"], "trips": len(users),
-                              "line": thin(self.sections[s]["line"])} for s, users in self._users.items()]}
+                              "line": thin(self.sections[s]["line"])} for s, users in self._users.items()],
+                "floods": list(floods.values()), "alone": sorted(alone, key=lambda a: a["people"])}
 
     # Search
 

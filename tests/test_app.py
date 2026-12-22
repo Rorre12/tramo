@@ -439,7 +439,7 @@ class Weather(unittest.TestCase):
     MIDNIGHT = datetime(2026, 12, 8, tzinfo=CHIAPAS).timestamp()
 
     def forecast(self, rain=lambda town, hour: 0, hours=48):
-        return {town: [{"at": self.MIDNIGHT + h * HOUR, "rain_chance": rain(town, h), "rain_mm": 1.0, "temp": 20,
+        return {town: [{"at": self.MIDNIGHT + h * HOUR, "rain_chance": rain(town, h), "rain_mm": rain(town, h) / 10, "temp": 20,
                         "sky": "", "wind": 5, "wind_from": 90, "humidity": 80} for h in range(hours)] for town in TRIPS.forecast_codes()}
 
     def test_the_hour_that_counts_is_when_each_town_is_reached(self):
@@ -453,8 +453,15 @@ class Weather(unittest.TestCase):
         # Dry until 4 a.m., the least rain of the day from noon to 5 p.m.
         rain = self.forecast(lambda t, h: 0 if h % 24 < 4 else 30 if 12 <= h % 24 < 17 else 80)
         day = by_day(departures(self.TRIP, rain, self.MIDNIGHT))[0]
-        self.assertEqual((day["date"], day["most"]), ("2026-12-08", 80))
+        self.assertEqual((day["date"], day["most"]), ("2026-12-08", 8))
         self.assertEqual((day["best"]["at"] - self.MIDNIGHT) / HOUR, 12)
+
+    def test_millimetres_count_even_with_a_probability_of_zero(self):
+        # The SMN published 2.8 mm in an hour with 0 % on 22 December 2026
+        forecast = self.forecast()
+        forecast[self.HERE][12]["rain_mm"] = 2.8
+        wet = [o for o in departures(self.TRIP, forecast, self.MIDNIGHT) if o["worst"]]
+        self.assertEqual([(o["worst"], o["rain_mm"], o["rain_chance"]) for o in wet], [("Pichucalco", 2.8, 0)])
 
     def test_no_best_hour_when_they_are_all_the_same(self):
         for chance in (0, 60):
@@ -573,7 +580,11 @@ class WholeJourney(unittest.TestCase):
 
     def test_the_page_can_ask_for_everything_it_needs(self):
         self.assertEqual(len(self.web.get("/api/places").json()["places"]), 123)
-        self.assertGreater(len(self.web.get("/api/network").json()["sections"]), 300)
+        network = self.web.get("/api/network").json()
+        self.assertGreater(len(network["sections"]), 300)
+        self.assertTrue(all(f["name"] and len(f["point"]) == 2 for f in network["floods"]))
+        self.assertTrue(all(a["people"] >= 1000 and len(a["line"]) > 1 for a in network["alone"]))
+        self.assertEqual({a["paved"] for a in network["alone"]}, {True, False})
         self.assertEqual(set(self.web.get("/api/rain").json()["places"]), set(TRIPS.by_id))
         self.web.post("/api/login", json={"password": "secreta"})
         self.assertEqual(len(self.web.get("/api/municipalities").json()["areas"]), 124)

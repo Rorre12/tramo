@@ -19,7 +19,8 @@ def departures(way, forecast, now):
     """For each departure hour, the worst rain met on the way.
 
     Leaving at 6:00, Bochil is reached at about 7:20: that is the hour that counts
-    there, not 6:00.
+    there, not 6:00. The worst is the one with most millimetres: the SMN often gives
+    some rain with a probability of 0, and that is not "no rain".
     """
     found = []
     first = now - now % HOUR
@@ -30,11 +31,11 @@ def departures(way, forecast, now):
             hour = hour_at(forecast.get(stop["forecast"], []), leaving + stop["minutes"] * 60)
             if hour is None:
                 break
-            met.append((hour["rain_chance"], hour["rain_mm"], stop["name"]))
+            met.append((hour["rain_mm"], hour["rain_chance"], stop["name"]))
         else:
-            chance, mm, name = max(met)
+            mm, chance, name = max(met, key=lambda m: m[:2])
             found.append({"at": start, "arrive": leaving + way["minutes"] * 60,
-                          "rain_chance": chance, "rain_mm": mm, "worst": name if chance else None})
+                          "rain_chance": chance, "rain_mm": mm, "worst": name if mm or chance else None})
     return found
 
 
@@ -49,9 +50,8 @@ def by_day(options):
             days.setdefault(local(option["at"]).date().isoformat(), []).append(option)
     found = []
     for date, day in days.items():
-        rain = [(o["rain_chance"], o["rain_mm"]) for o in day]
-        found.append({"date": date, "most": max(rain)[0],
-                      "best": day[rain.index(min(rain))] if min(rain)[0] < max(rain)[0] else None})
+        rain = [(o["rain_mm"], o["rain_chance"]) for o in day]
+        found.append({"date": date, "most": max(rain)[0], "best": day[rain.index(min(rain))] if min(rain) < max(rain) else None})
     return found
 
 
@@ -80,10 +80,11 @@ def along(way, forecast, now):
         for s in way["stops"]]}
 
 
-def everywhere(trips, forecast, now):
-    """The rain of the whole state: the worst on the usual way to each place, by departure hour,
-    and the one of each municipality, by hour. For the list of places and the map."""
+def everywhere(trips, forecast, now, closed=frozenset()):
+    """The rain of the whole state: the worst on the way to each place, by departure hour, and the
+    one of each municipality, by hour. For the list of places and the map. The way is the usual
+    one or, if it is closed, the other one we know."""
     fields = "rain_chance", "rain_mm"
     return {"from": now - now % HOUR,
-            "places": {p: hourly(departures(trips.usual(p), forecast, now), now, *fields) for p in trips.by_id},
+            "places": {p: hourly(departures(trips.advised(p, closed), forecast, now), now, *fields) for p in trips.by_id},
             "municipalities": {code: hourly(hours, now, *fields) for code, hours in forecast.items()}}

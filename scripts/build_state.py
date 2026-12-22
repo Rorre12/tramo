@@ -341,7 +341,7 @@ def read_towns(db, cache):
 
     def census(municipality):
         url = PEOPLE.format(municipality[:2], municipality[2:])
-        with urlopen(Request(url, headers={"User-Agent": "Tramo/0.4"}), timeout=60) as response:
+        with urlopen(Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; map-builder/1.0)"}), timeout=60) as response:
             return json.loads(response.read().decode("utf-8")).get("datos", [])
 
     if not cache.exists():
