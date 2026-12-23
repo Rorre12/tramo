@@ -11,7 +11,7 @@ log = logging.getLogger("tramo.bot")
 HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas desde Tuxtla (por ejemplo: Palenque) y te digo qué "
          "avisos oficiales hay de esa carretera. Si sigues el viaje, te aviso cuando haya uno nuevo. "
          "También puedo escribirte antes de salir.\n\n"
-         "Solo guardo el número de este chat, tus viajes, tus salidas y tus reportes. Con /baja lo borro todo.")
+         "Solo guardo el número de este chat, tus viajes, tus salidas, tus reportes y qué avisos te mandé. Con /baja lo borro todo.")
 HELP = ("Escríbeme a dónde vas, por ejemplo: Palenque.\n\n/estado: cómo están tus viajes\n"
         "/salida: que te escriba antes de salir\n/viajes: buscar tu destino por región\n"
         "/reportar: contar cómo viste el camino\n/baja: dejar de recibir avisos y borrar tus datos")
