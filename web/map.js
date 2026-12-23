@@ -222,6 +222,8 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   }
   function keep() { if (!raf && !away) { before = performance.now(); raf = requestAnimationFrame(fall) } }
   map.on('move', () => { frame = null; card() })
+  let mine = false // whoever moved the map keeps that view, even if the window changes
+  for (const type of ['wheel', 'dragstart', 'dblclick', 'movestart']) map.on(type, e => { if (e.originalEvent) mine = true })
   const touch = () => { touched = performance.now(); keep() }
 
   // ---- The van, which can also be dragged from here
@@ -372,6 +374,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
 
   return {
     map, show, here, hours, layers, touch, tip,
+    get mine() { return mine },
     hour(at) { leaving = at; soon() },
     /** While the landscape is in front nothing is painted here; when it wakes up it takes the hour that was chosen there. */
     sleep() { asleep = true },
@@ -381,10 +384,11 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
       for (const id of ['towns', 'stops']) map.setFilter(id, whole ? ['get', 'end'] : null)
       box.classList.toggle('far', far = whole)
       hours(asked)
+      mine = false
       map.fitBounds(corners(trip, whole), { padding: room(whole), duration: calm.matches ? 0 : ms, maxZoom: 13 })
     },
     near(point) { map.flyTo({ center: point, zoom: Math.max(11, map.getZoom()), padding: room(), duration: calm.matches ? 0 : 1300 }) },
-    zoom: by => map.easeTo({ zoom: map.getZoom() + by, duration: calm.matches ? 0 : 320 }),
+    zoom(by) { mine = true; map.easeTo({ zoom: map.getZoom() + by, duration: calm.matches ? 0 : 320 }) },
     project: points => points.map(p => { const q = map.project(p); return [q.x, q.y] }),
     /** The road of the trip appears when the wire arrives, and leaves with it. */
     reveal(on) {

@@ -51,8 +51,10 @@ export function createRain(many) {
         }
         pen.stroke()
       }
-      pen.fillStyle = 'rgb(233 244 248 / .7)'
-      for (const s of splashes) pen.fillRect(s.x, s.y, 1.5, 1.5)
+      if (!splashes.length) return
+      pen.lineWidth = 1.7; pen.strokeStyle = 'rgb(233 244 248 / .7)'; pen.beginPath()
+      for (const s of splashes) { pen.moveTo(s.x, s.y); pen.lineTo(s.x, s.y + .01) }
+      pen.stroke()
     },
   }
 }

@@ -141,19 +141,20 @@ void main() {
   if (deep > -big) {
     float wide = 64. * near, cell = floor(x / wide), home = ((cell + .5) * wide - run) / (size.x * zoom.x * near) + mid.x;
     float high = texture(land, vec2(column(home), .5)).r * 3000. + (hash(vec2(cell, 3.)) - .5) * 500.;
-    float a = deep > -1. ? 1. : textureLod(plants, vec2(x / 1024. / near, (clamp((deep + big) / big, .06, .99) + (high > 1250. ? 0. : 1.)) / 2.), 0.).a;
+    float a = max(clamp((deep + 1.) * px + .5, 0., 1.), textureLod(plants, vec2(x / 1024. / near, (clamp((deep + big) / big, .06, .99) + (high > 1250. ? 0. : 1.)) / 2.), 0.).a);
     c = mix(c, tone(u, 10.), a);
   }
   color = vec4(c, 1.);
 }`
 
-/** Silhouettes of plants, drawn once: a row of pines and a row of the ones that grow in the lowlands. */
+/** Silhouettes of plants, drawn once: a row of pines and a row of the ones that grow in the lowlands.
+    Nothing leaves its cell of 128, because the next one may belong to the other row. */
 function plants() {
   const canvas = Object.assign(document.createElement('canvas'), { width: 2048, height: 160 }), pen = canvas.getContext('2d')
   let seed = 7
   const any = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (b - a) * seed / 2147483647 }
   pen.fillStyle = pen.strokeStyle = '#000'; pen.lineCap = 'round'
-  const blob = (x, y, r) => { pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill() }
+  const bush = (left, y, r) => { pen.beginPath(); pen.ellipse(left + any(r * 1.2 + 1, 127 - r * 1.2), y + r * any(0, .4), r * 1.2, r, 0, 0, 7); pen.fill() }
   const row = (from, paint) => { pen.save(); pen.beginPath(); pen.rect(0, from + 4, 2048, 76); pen.clip(); paint(); pen.restore() } // one row never touches the other
   row(0, () => { for (let cell = 0; cell < 16; cell++) {
     const left = cell * 128
@@ -162,10 +163,10 @@ function plants() {
       pen.fillRect(x - 1.5, y - h * .2, 3, h * .2)
       for (let t = 0; t < 4; t++) { const top = y - h + t * h * .19, wide = w * (.4 + t * .22); pen.beginPath(); pen.moveTo(x, top); pen.lineTo(x + wide / 1.6, top + h * .32); pen.lineTo(x - wide / 1.6, top + h * .32); pen.fill() }
     }
-    for (let b = 0; b < 5; b++) blob(left + any(6, 122), 80 - any(-5, 2), any(6, 10))
+    for (let b = 0; b < 5; b++) bush(left, 80, any(5, 10))
   } })
   row(80, () => { for (let cell = 0; cell < 16; cell++) {
-    const left = cell * 128, x = left + any(34, 94), y = 160, kind = cell % 4
+    const left = cell * 128, x = left + any(36, 92), y = 160, kind = cell % 4
     if (kind === 1) { // a palm
       const h = any(48, 66), lean = any(-9, 9)
       pen.lineWidth = 3; pen.beginPath(); pen.moveTo(x, y); pen.quadraticCurveTo(x + lean * .2, y - h * .6, x + lean, y - h); pen.stroke()
@@ -176,7 +177,7 @@ function plants() {
       pen.lineWidth = 2.4; for (const s of [-1, 1]) { pen.beginPath(); pen.moveTo(x, y - h * .45); pen.lineTo(x + s * 17, y - h * .74); pen.stroke() }
       for (let b = 0; b < 9; b++) { pen.beginPath(); pen.ellipse(x + (b - 4) * 6.4, y - h * .8 - Math.sin(b / 8 * Math.PI) * h * .13, 9, 6.5, 0, 0, 7); pen.fill() }
     }
-    for (let b = 0; b < 7; b++) blob(left + any(6, 122), y - any(-2, 7), any(7, 15)) // bushes
+    for (let b = 0; b < 7; b++) bush(left, y, any(8, 17))
   } })
   return canvas
 }
