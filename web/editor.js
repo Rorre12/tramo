@@ -89,8 +89,9 @@ function lists() {
 /** Two presses instead of a browser dialog. */
 function withdrawButton(event) {
   let sure = false
+  const reached = info.deliveries[event.id]?.sent
   const button = el('button', { type: 'button', class: 'quiet', onclick: () => {
-    if (sure) return act(() => api(`/notices/${event.id}/withdraw`, {}), 'Retirado. Avisamos a quien lo había recibido.')
+    if (sure) return act(() => api(`/notices/${event.id}/withdraw`, {}), reached ? 'Retirado. Avisamos a quien lo había recibido.' : 'Retirado.')
     sure = true
     button.textContent = 'Sí, retirarlo'
     setTimeout(() => { sure = false; button.textContent = 'Retirar por error' }, 4000)
@@ -145,7 +146,7 @@ form.addEventListener('submit', async event => {
     section: form.section.value, km_from: from, km_to: to, status: form.status.value, text: form.text.value,
     source: form.source.value, url: form.url.value, published_at: fromField(form.published.value),
     hours: Number(form.hours.value), event: form.event.value ? Number(form.event.value) : null, draft,
-  }), 'Publicado. Ya está en el mapa y va en camino por Telegram.')
+  }), () => board.telegram ? 'Publicado. Ya está en el mapa y va en camino por Telegram.' : 'Publicado. Ya está en el mapa.')
   if (published) { fill(); setTimeout(load, 2500) }
   $('publish').disabled = false
 })
