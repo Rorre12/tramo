@@ -6,6 +6,8 @@
 <meta name="robots" content="noindex">
 <title>Tramo: panel del editor</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400;500;600;700&amp;display=swap">
 <link rel="stylesheet" href="editor.css">
 <script type="module" src="editor.js"></script>
 </head>
@@ -15,7 +17,7 @@
   <header><h1>Panel del editor</h1><div class="actions" id="tools" hidden>
     <button type="button" class="quiet" id="advance" hidden>Avanzar a la siguiente publicación</button>
     <button type="button" class="quiet" id="check">Leer Protección Civil ahora</button>
-    <a class="button quiet" href="./" target="_blank">Ver el mapa</a>
+    <a class="button quiet" href="./" target="_blank">Ver Tramo</a>
     <button type="button" class="quiet" id="logout">Salir</button></div></header>
   <p id="message" role="status"></p>
   <form id="login" class="stack" hidden>
@@ -31,10 +33,8 @@
         <div><label for="source">Quién lo dice</label><select id="source" name="source" required></select></div>
         <div><label for="published">Cuándo lo publicó</label><input id="published" name="published" type="datetime-local" required></div>
       </div>
-      <div class="pair">
-        <div><label for="road">Carretera</label><input id="road" name="road" list="roads" required autocomplete="off" placeholder="195, Ocosingo..."><datalist id="roads"></datalist></div>
-        <div><label for="section">Parte</label><select id="section" name="section" required></select></div>
-      </div>
+      <div><label for="road">Carretera</label><input id="road" name="road" list="roads" required autocomplete="off" placeholder="Escribe 195, Ocosingo..."><datalist id="roads"></datalist></div>
+      <div><label for="section">Parte</label><select id="section" name="section" required></select></div>
       <div class="pair" id="kms">
         <div><label for="km_from">Desde el km</label><input id="km_from" name="km_from" placeholder="86+400"></div>
         <div><label for="km_to">Hasta el km (opcional)</label><input id="km_to" name="km_to"></div>
