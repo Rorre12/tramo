@@ -150,12 +150,13 @@ function header() {
   put($('ways'), trip.ways.length > 1 ? trip.ways.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
     w.kind === 'detour' ? icon('sign', 18) : w.state === 'none' ? null : el('span', { class: `dot ${w.state}` }, icon(w.state, 14), el('span', { class: 'sr' }, STATE[w.state])), `${w.name} `, el('span', {}, duration(w.minutes)))) : [])
 }
-/** Tells the landscape where there are words, so that they can always be read. */
+/** Tells the landscape where there are words, so that they can always be read, and buttons, so that the sun does not go behind. */
 function written() {
-  const all = $('window').getBoundingClientRect(), range = document.createRange(), lines = []
-  for (const node of $('say').querySelectorAll(':scope > h2, :scope > p')) { range.selectNodeContents(node); lines.push(...range.getClientRects()) }
-  const seen = lines.filter(r => r.width > 2)
-  scene.words = riding || !seen.length ? null : [Math.min(...seen.map(r => r.left)) - all.left, Math.min(...seen.map(r => r.top)) - all.top, Math.max(...seen.map(r => r.right)) - all.left, Math.max(...seen.map(r => r.bottom)) - all.top]
+  const all = $('window').getBoundingClientRect(), range = document.createRange(), box = r => [r.left - all.left, r.top - all.top, r.right - all.left, r.bottom - all.top]
+  const lines = [...$('say').querySelectorAll(':scope > h2, :scope > p')].flatMap(node => { range.selectNodeContents(node); return [...range.getClientRects()] }).filter(r => r.width > 2).map(box)
+  const buttons = [...document.querySelectorAll(riding ? '.bar-top > *' : '.bar-top > *, .ways > *, .say > button')].map(n => n.getBoundingClientRect()).filter(r => r.width).map(box)
+  if (riding || !lines.length) return scene.write(null, buttons)
+  scene.write([0, 1, 2, 3].map(i => Math[i < 2 ? 'min' : 'max'](...lines.map(l => l[i]))), [...lines, ...buttons])
 }
 document.fonts?.ready.then(() => way && written())
 function phrase() {

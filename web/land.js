@@ -27,12 +27,17 @@ const LAND = `#version 300 es
 precision highp float;
 uniform sampler2D land, tint, air, noise, plants;
 uniform vec2 size;
-uniform float px, time, span, sky, meadow, age, drift, slant, near;
-uniform vec4 zoom, mid, push, base, tall, sun, moon;
-uniform vec3 glow;
-uniform vec4 veil, words; // behind the text of the sky: colour and how much, and where it is (left, top, right, bottom)
-uniform float high; // how high the sun is, from 0 to 1
+uniform float px, time, span, sky, meadow, drift, slant, near;
+uniform vec4 zoom, mid, push, base, tall;
+uniform vec4 sun, moon;        // place, radius and how much is seen
+uniform float high, age, lean; // height of the sun in degrees; age of the moon, from 0 to 1, and how much it is turned
+uniform vec4 veil;             // the top of the sky, behind the words: colour and how much
+uniform float under;           // where the words end
 in vec2 at; out vec4 color;
+
+// The seas of the moon, where they are: place and size, with the north above and the disc from -1 to 1
+const vec4 SEAS[10] = vec4[10](vec4(-.23, -.54, .33, .28), vec4(.27, -.47, .2, .18), vec4(.5, -.15, .26, .2), vec4(.82, -.29, .09, .13), vec4(.76, .12, .14, .22),
+  vec4(.54, .26, .1, .1), vec4(-.27, .34, .22, .18), vec4(-.57, .41, .12, .12), vec4(-.72, -.22, .22, .42), vec4(-.45, .02, .22, .18));
 
 float column(float u) { return (u + ${EXTRA}) / ${(1 + 2 * EXTRA).toFixed(2)}; }
 vec3 tone(float u, float row) { return texture(tint, vec2(column(u), (row + .5) / ${ROWS}.)).rgb; }
@@ -41,8 +46,9 @@ float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32)
 vec2 p;      // the pixel, in CSS pixels
 float u;     // where on the trip it is
 vec4 wx;     // cover, rain, mist, night
-vec3 mist;
-float toSun;
+vec3 mist, glow; // glow: the light of the sun at its height
+float toSun, low;  // low: 1 when it is near the horizon
+float shade;       // how much veil there is at this height
 
 /** One ridge over what is behind it. */
 vec3 ridge(vec3 behind, float y, float slope, float row, float deep, float fog, float relief) {
@@ -52,10 +58,10 @@ vec3 ridge(vec3 behind, float y, float slope, float row, float deep, float fog, 
   float lit = clamp(slope * toSun * 1.6, -1., 1.) * exp(-max(d, 0.) / 16.);
   float spur = texture(noise, vec2((p.x + p.y * .7) / 420., (p.y - p.x * .22) / 420. + row * .13)).b - .55; // it does not follow the crest: it would look like a curtain
   c *= 1. + lit * .1 + spur * relief * 1.5 * smoothstep(0., 40., d);
-  c = mix(c, glow, exp(-max(d, 0.) / 1.6) * sun.w * .55 * exp(-abs(p.x - sun.x) / (size.x * .22)));
+  c = mix(c, glow, exp(-max(d, 0.) / 1.6) * sun.w * low * .6 * exp(-abs(p.x - sun.x) / (size.x * .22)));
   float bank = texture(noise, vec2((p.x + time * 1.5) / 760., p.y / 420. + row * .31)).r;
   c = mix(c, mist, clamp(smoothstep(0., deep, d) * fog * (.55 + bank * .9), 0., 1.));
-  return mix(behind, c, inside);
+  return mix(behind, mix(c, veil.rgb, shade), inside);
 }
 
 void main() {
@@ -65,44 +71,57 @@ void main() {
   wx = texture(air, vec2(column(u), .5));
   mist = tone(u, 11.);
   toSun = clamp((sun.x - p.x) / 90., -1., 1.) * (.35 + .65 * sun.w);
+  float noon = smoothstep(4., 26., high), red = smoothstep(8., -1., high);
+  low = 1. - .8 * noon; glow = mix(mix(vec3(1., .83, .5), vec3(1., .95, .78), noon), vec3(1., .57, .27), red);
 
   float v = clamp(p.y / sky, 0., 1.);
   vec3 c = tone(u, v < .45 ? v / .45 : v < .68 ? 1. + (v - .45) / .23 : v < .84 ? 2. + (v - .68) / .16 : 3. + (v - .84) / .16);
+  shade = veil.a * (1. - smoothstep(-8., 130., p.y - under));
+  c = mix(c, veil.rgb, shade);
 
+  // Clouds: light above and flat below; with rain they become a single ceiling. They go over the sun and the moon,
+  // which are only seen where the clouds are thin. Through a closed sky there is no disc, only some light.
+  float cloud = 0., clear = 1., toMoon = length(p - moon.xy); vec3 wool = c;
+  if (wx.r > .01) {
+    vec2 s = vec2(p.x + time * drift, p.y * 1.9);
+    float a = texture(noise, s / 1900.).r, b = texture(noise, s / 820. + .37).g, up = texture(noise, (s - vec2(0., 44.)) / 820. + .37).g;
+    float shape = a * .6 + b * .4, base = 1. - smoothstep(.62 + .3 * wx.g, 1.02 + .2 * wx.g, v);
+    cloud = smoothstep(0., .3, shape * (.4 + .6 * base) - (.68 - .52 * wx.r - .12 * wx.g)) * (.42 + .4 * wx.r);
+    vec3 light = mix(tone(u, 3.4), vec3(1.), .55 * (1. - wx.a)), dark = mix(tone(u, 1.2), vec3(.4, .49, .54) * (1. - .75 * wx.a), .3 + .45 * wx.g);
+    wool = mix(dark, light, clamp(.52 + (b - up) * 2.2 - wx.g * .28, 0., 1.));
+    wool = mix(wool, glow, exp(-length(p - sun.xy) / 95.) * sun.w * .6 * (1. - .7 * wx.g)) + vec3(.3, .39, .43) * exp(-toMoon / 85.) * moon.w * .55 * (1. - .6 * wx.g);
+    clear = pow(1. - cloud, 3.) * smoothstep(.95, .62, wx.r);
+  }
+  vec2 m = (p - moon.xy) / moon.z;
+  float inMoon = moon.w * clamp((1. - length(m)) * moon.z * px * .8 + .5, 0., 1.);
   if (wx.a > .01) { // stars, fewer near the horizon and under the clouds
     vec2 g = p / 31., cell = floor(g);
     float r = hash(cell);
     if (r > .66) {
       vec2 o = vec2(hash(cell + 3.1), hash(cell + 8.7)) * .8 + .1;
       float d = length(fract(g) - o) * 31., big = .55 + (r - .66) * 2.6;
-      c += vec3(.92, .96, 1.) * wx.a * (1. - wx.r * .95) * smoothstep(big + .5, big - .5, d) * (.62 + .38 * sin(time * (.5 + r) + r * 60.)) * (1. - v * v * .8);
+      c += vec3(.92, .96, 1.) * wx.a * (1. - inMoon) * (1. - wx.r * .95) * smoothstep(big + .5, big - .5, d) * (.62 + .38 * sin(time * (.5 + r) + r * 60.)) * (1. - v * v * .8);
     }
   }
-  float disc = 0.;
-  if (sun.w > .003) {
-    float d = length(p - sun.xy);
-    disc = clamp((sun.z - d) * px * .7 + .5, 0., 1.) * sun.w;
-    c = mix(c, glow, clamp((exp(-d / (size.x * .1 + 46.)) * .62 + exp(-d / 30.) * .3) * sun.w * (1. - wx.r * .55), 0., .95));
-    c = mix(c, mix(glow, vec3(1., .97, .86), .3 + .5 * high), disc * (1. - wx.r * .4));
+  if (sun.w > .003) { // white and gold when it is high, orange when it sets
+    float d = length(p - sun.xy), out_ = max(d - sun.z, 0.);
+    float open_ = .42 * exp(-out_ / (sun.z * .7)) + .34 * exp(-out_ / (sun.z * 2.8)) + .24 * low * exp(-out_ / (size.x * .16 + 70.)), shut = .2 * exp(-d * d / (sun.z * sun.z * 16.)); // behind the clouds, a light without edges
+    c = mix(c, glow, mix(shut, open_, clear) * sun.w);
+    vec3 core = mix(mix(vec3(1., .92, .62), vec3(1., .95, .66), noon), vec3(1., .72, .37), red), rim = mix(mix(vec3(1., .79, .34), vec3(1., .85, .4), noon), vec3(1., .5, .2), red);
+    c = mix(c, mix(core, rim, smoothstep(.1, 1., d / sun.z)), clamp((sun.z - d) * px * .8 + .5, 0., 1.) * sun.w * clear);
   }
   if (moon.w > .003) {
-    vec2 m = (p - moon.xy) / moon.z;
-    float r = dot(m, m);
-    c += vec3(.62, .74, .78) * exp(-length(p - moon.xy) / 58.) * .2 * moon.w;
-    if (r < 1.) {
-      float k = cos(6.28318 * age) * sqrt(max(0., 1. - m.y * m.y)), lit = age < .5 ? m.x - k : -m.x - k;
-      float face = .84 + .3 * texture(noise, m * .11 + .31).r;
-      c = mix(c, vec3(.97, .955, .88) * face, (smoothstep(-.07, .07, lit) * .96 + .04) * smoothstep(1., .92, r) * moon.w);
+    float far = max(toMoon - moon.z, 0.);
+    c += vec3(.5, .63, .68) * mix(.09 * exp(-toMoon * toMoon / 3600.), (exp(-far / 16.) * .16 + exp(-far / 70.) * .13) * (1. - inMoon), clear) * moon.w;
+    if (inMoon > 0.) {
+      m = mat2(cos(lean), -sin(lean), sin(lean), cos(lean)) * m;
+      float dry = 1., k = cos(6.28318 * age) * sqrt(max(0., 1. - m.y * m.y)), lit = smoothstep(-.07, .07, age < .5 ? m.x - k : -m.x - k);
+      for (int i = 0; i < 10; i++) dry = min(dry, smoothstep(.5, 1.25, length((m - SEAS[i].xy) / SEAS[i].zw)));
+      vec3 face = mix(vec3(.79, .8, .77), vec3(1., .98, .9), dry) * (1. - .1 * dot(m, m));
+      c = mix(c, mix(c + vec3(.05, .07, .08), face, lit), inMoon * clear);
     }
   }
-  if (wx.r > .01) { // clouds: light above and flat below; with rain they become a single ceiling
-    vec2 s = vec2(p.x + time * drift, p.y * 1.9);
-    float a = texture(noise, s / 1900.).r, b = texture(noise, s / 820. + .37).g, up = texture(noise, (s - vec2(0., 44.)) / 820. + .37).g;
-    float shape = a * .6 + b * .4, base = 1. - smoothstep(.62 + .3 * wx.g, 1.02 + .2 * wx.g, v);
-    float thick = smoothstep(0., .3, shape * (.4 + .6 * base) - (.68 - .52 * wx.r - .12 * wx.g));
-    vec3 light = mix(tone(u, 3.4), vec3(1.), .55 * (1. - wx.a)), dark = mix(tone(u, 1.2), vec3(.4, .49, .54) * (1. - .75 * wx.a), .3 + .45 * wx.g);
-    c = mix(c, mix(dark, light, clamp(.52 + (b - up) * 2.2 - wx.g * .28, 0., 1.)), thick * (.42 + .4 * wx.r));
-  }
+  c = mix(c, mix(wool, veil.rgb, shade), cloud);
   c += (texture(noise, gl_FragCoord.xy / 256.).a - .5) * .026;
 
   vec4 h, e; // heights and slopes of the four ridges, each with its own camera
@@ -120,7 +139,6 @@ void main() {
     c = mix(c, mix(mist, tone(u, 1.), .35), clamp(wet * 1.1, 0., 1.) * smoothstep(sky * .55, sky * 1.05, p.y) * (.38 + .5 * fall));
   }
   c = ridge(c, y.y, slope.y, 7., span * .55, damp * .85, .09);
-  c = mix(c, veil.rgb, veil.a * (1. - smoothstep(5., 90., length(max(max(words.xy - p, p - words.zw), 0.) * vec2(.7, 1.)))));
 
   float d = p.y - y.x, inside = clamp(d * px + .5, 0., 1.);
   if (inside > 0.) { // the mountain of the trip
@@ -129,7 +147,7 @@ void main() {
     vec2 q = vec2(p.x + push.x + mid.x * zoom.x * size.x, p.y);
     float spur = texture(noise, vec2(q.x + q.y * .8, q.y - q.x * .26) / 360.).b - .55, soft = texture(noise, vec2(q.x / 620., q.y / 420.)).r - .5;
     m *= 1. + lit * .16 + spur * .2 * smoothstep(0., 60., d) + soft * .14;
-    m = mix(m, glow, exp(-max(d, 0.) / 2.) * sun.w * .3 * exp(-abs(p.x - sun.x) / (size.x * .2)));
+    m = mix(m, glow, exp(-max(d, 0.) / 2.) * sun.w * low * .32 * exp(-abs(p.x - sun.x) / (size.x * .2)));
     m = mix(m, mist, smoothstep(span * .2, span * .95, d) * damp * .16);
     c = mix(c, m, inside);
   }

@@ -47,6 +47,7 @@ export function createRain(many) {
           const d = drops[n]
           if (!d.on || d.near !== near) continue
           const x = d.x * W, y = d.y * bottom, long = d.v / 30 * (near ? 1.3 : 1) // what a camera sees in a thirtieth of a second
+          if (x < 2 || x > W - 2) continue // half a drop on the edge looks like dirt
           pen.moveTo(x, y); pen.lineTo(x - wind(x) * PX / 30, y - long)
         }
         pen.stroke()

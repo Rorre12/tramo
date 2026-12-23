@@ -114,15 +114,31 @@ export function sun(seconds, lat = 16.9, lon = -93.1) {
   const noon = midnight + (720 - 4 * lon - eq - 360) * 60
   return { rise: noon - half * 240, set: noon + half * 240, noon, tilt: d }
 }
+const LAT = 16.9 * RAD, LON = -93.1
+/** Something in the sky, from how far it is from its highest point (angle) and from the equator (tilt), in radians:
+    its height over the horizon in degrees, and its side, which goes from -1 when it rises to 1 when it sets. */
+const above = (angle, tilt) => ({
+  height: Math.asin(Math.sin(LAT) * Math.sin(tilt) + Math.cos(LAT) * Math.cos(tilt) * Math.cos(angle)) / RAD,
+  side: angle / Math.acos(-Math.tan(LAT) * Math.tan(tilt)),
+})
 let known = { day: null }
-/** Height of the sun over the horizon, in degrees, and whether the day is still rising. */
-export function sunAt(seconds, lat = 16.9) {
+/** Where the sun is, and whether the day is still rising. */
+export function sunAt(seconds) {
   const day = Math.floor((seconds - 6 * HOUR) / 86400)
-  if (known.day !== day) known = { day, ...sun(seconds, lat) }
+  if (known.day !== day) known = { day, ...sun(seconds) }
   const angle = (seconds - known.noon) / 240 * RAD
-  const e = Math.asin(Math.sin(lat * RAD) * Math.sin(known.tilt) + Math.cos(lat * RAD) * Math.cos(known.tilt) * Math.cos(angle)) / RAD
-  return { height: e, morning: angle < 0, rise: known.rise, set: known.set }
+  return { ...above(angle, known.tilt), morning: angle < 0, rise: known.rise, set: known.set }
 }
 export const isDark = seconds => { const s = sunAt(seconds); return seconds < s.rise - 1200 || seconds > s.set + 1200 }
-/** Age of the moon from 0 to 1: 0 is new and .5 is full. */
-export const moonAge = seconds => ((seconds - 947182440) / 86400 / 29.530588853 % 1 + 1) % 1
+/** Where the moon is (the largest terms of Meeus' Astronomical Algorithms, chapter 47: about half a degree off at most).
+    age goes from 0, new, to .5, full. lean is how much its face is turned: it rises lying on one side and sets on the other. */
+export function moonAt(seconds) {
+  const d = seconds / 86400 - 10957.5, sin = degrees => Math.sin(degrees * RAD), cos = degrees => Math.cos(degrees * RAD) // days since the year 2000
+  const year = 357.5291 + .98560028 * d, month = 134.9634 + 13.06499295 * d, apart = 297.8502 + 12.19074912 * d, node = 93.2721 + 13.22935024 * d
+  const sunny = 280.4665 + .98564736 * d + 1.915 * sin(year)
+  const lon = 218.3164 + 13.17639648 * d + 6.289 * sin(month) + 1.274 * sin(2 * apart - month) + .658 * sin(2 * apart) + .214 * sin(2 * month) - .186 * sin(year) - .114 * sin(2 * node)
+  const lat = 5.128 * sin(node) + .281 * sin(month + node) + .278 * sin(month - node) + .173 * sin(2 * apart - node), axis = 23.4393
+  const right = Math.atan2(cos(axis) * cos(lat) * sin(lon) - sin(axis) * sin(lat), cos(lat) * cos(lon)), tilt = Math.asin(sin(axis) * cos(lat) * sin(lon) + cos(axis) * sin(lat))
+  const turn = (280.46062 + 360.98564737 * d + LON) * RAD - right, seen = above(Math.atan2(Math.sin(turn), Math.cos(turn)), tilt)
+  return { ...seen, age: (((lon - sunny) / 360) % 1 + 1) % 1, lean: clamp(seen.side, -1, 1) * (Math.PI / 2 - LAT) }
+}

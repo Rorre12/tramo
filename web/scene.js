@@ -4,13 +4,15 @@ import { RADIUS, drawCar, parked } from './car.js'
 import { COLUMNS, EXTRA, TINTS, createLand } from './land.js'
 import { animate, calm, clamp, inOut, mix, out, smooth, spring } from './motion.js'
 import { createRain } from './rain.js'
-import { ROWS, rgb, textOver, tones, under } from './sky.js'
-import { airAt, heightAt, hourOf, minuteAt, moonAge, nearest, sunAt } from './way.js'
+import { ROWS, VEIL, rgb, textOver, tones, under } from './sky.js'
+import { airAt, heightAt, hourOf, minuteAt, moonAt, nearest, sunAt } from './way.js'
 
 const TOP = 3000                       // metres at the top of the scale, the same for every trip
 const EDGE = .06                       // free width at each side of the road
 const ROOM = 1 - 2 * EDGE, WIDE = 1 + 2 * EXTRA
 const FAR = [[1, 1], [.56, .84], [.34, .66], [.18, .46]] // how much each ridge follows the camera: zoom and place
+const LESS = [1, .95, .87, .79]          // what is far looks lower, and leaves some sky for the sun and the moon
+const ARC = .37                        // of the width: from the middle of the sky to where the sun and the moon rise and set
 
 const place = u => (u + EXTRA) / WIDE
 const uOf = (i, n) => (i + .5) / n * WIDE - EXTRA
@@ -56,13 +58,14 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
   const shown = new Float32Array(COLUMNS * 4), tint = new Uint8Array(TINTS * ROWS * 4), air = new Float32Array(TINTS * 4), wind = new Float32Array(TINTS), wet = new Float32Array(TINTS)
   const cam = { zx: 1, zy: 1, u: .5, dy: 0 }
   const look = { push: 0 }                                   // a few pixels of parallax
-  const veil = { dark: false, much: 0, box: null }           // behind the words of the sky, and where they are
+  const veil = { dark: false, much: 0, box: null, all: [] }  // behind the words of the sky, and where they and the buttons are
   const show = { rise: 1, road: 1, rain: 1, car: 1, line: null, land: 1 } // what the entrance and the map move
-  let shapes = true, colours = true, sun = null, blend = null
+  let shapes = true, colours = true, sun = null, blend = null // what changed since the last frame
+  const owed = { heights: true, colours: true }              // what the graphics card has not received: while the map covers the land it gets nothing
 
   // ---- Where things are
 
-  const zoom = k => 1 + (cam.zx - 1) * FAR[k][0], tall = k => span * (1 + (cam.zy - 1) * FAR[k][0])
+  const zoom = k => 1 + (cam.zx - 1) * FAR[k][0], tall = k => span * LESS[k] * (1 + (cam.zy - 1) * FAR[k][0])
   const mid = k => { const half = .5 / (ROOM * zoom(k)); return half > .64 ? .5 : clamp(.5 + (cam.u - .5) * FAR[k][1], half - EXTRA + .005, 1 + EXTRA - .005 - half) }
   const up = k => [0, .022, .052, .086][k] * bottom
   const late = k => (1 - out(clamp(show.rise * 1.6 - (3 - k) * .14, 0, 1))) * (34 + 16 * k)
@@ -81,10 +84,11 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     const fresh = { tint: new Uint8Array(TINTS * ROWS * 4), air: new Float32Array(TINTS * 4), wind: new Float32Array(TINTS), wet: new Float32Array(TINTS) }
     const [a, b] = [way.line[0], way.line.at(-1)], heading = Math.atan2(b[0] - a[0], b[1] - a[1])
     const airs = Array.from({ length: TINTS }, (_, j) => { const km = clamp(uOf(j, TINTS), 0, 1) * way.long, time = leaving + minuteAt(way, km) * 60; return { s: sunAt(time), ...airAt(way, km, time) } })
-    const falls = airs.map(w => 1 - Math.exp(-(w.mm ?? 0) / 3.2)), covers = soften(airs.map(w => w.cover ?? 0), 7), rains = soften(falls, 3.5) // the sky does not change from one step to the next
+    const falls = airs.map(w => 1 - Math.exp(-(w.mm ?? 0) / 3.2)), covers = soften(airs.map(w => Math.max(w.cover ?? 0, .8 * smooth(0, .12, w.mm ?? 0))), 7), rains = soften(falls, 3.5) // where it rains there are clouds, and the sky does not change from one step to the next
+    const colours = airs.map(({ s }, j) => under(tones(s), clamp(Math.max(0, covers[j] - .35) * .5 + rains[j] * .85, 0, 1), s.height))
+    ;[13, 9, 5].forEach((wide, r) => [0, 1, 2].forEach(n => soften(colours.map(c => c[r][n]), wide).forEach((v, j) => { (colours[j][r] = [...colours[j][r]])[n] = v }))) // the night comes in low: above, the sky changes little by little
     for (let j = 0; j < TINTS; j++) {
-      const w = airs[j], { s } = w, cover = covers[j], mm = w.mm ?? 0, rain = rains[j]
-      const c = under(tones(s), clamp(Math.max(0, cover - .35) * .5 + rain * .85, 0, 1), s.height)
+      const w = airs[j], { s } = w, cover = covers[j], mm = w.mm ?? 0, rain = rains[j], c = colours[j]
       for (let r = 0; r < ROWS; r++) { const v = rgb(c[r]), at = (r * TINTS + j) * 4; fresh.tint[at] = v[0]; fresh.tint[at + 1] = v[1]; fresh.tint[at + 2] = v[2]; fresh.tint[at + 3] = 255 }
       fresh.air[j * 4] = Math.max(cover, rain * .9); fresh.air[j * 4 + 1] = rain
       fresh.air[j * 4 + 2] = clamp((clamp(((w.humidity ?? 60) - 78) / 22, 0, 1) * .8 + rain * .4), 0, 1); fresh.air[j * 4 + 3] = smooth(-3, -11, s.height)
@@ -95,35 +99,33 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
   }
   const column = (list, x) => { const p = clamp(place(uAt(x)) * TINTS - .5, 0, TINTS - 1.001), i = Math.floor(p); return mix(list[i], list[i + 1], p - i) }
 
-  /** The sun is drawn where you would see it: over the point of the road where it rises or sets, if that happens on the way. */
-  function lights() {
-    const last = at(1), s = sunAt(leaving), long = Math.max(1, last - leaving)
-    const { rise, set } = s, noon = (rise + set) / 2, moment = mix(leaving, last, .5)
-    const point = time => { const minutes = (time - leaving) / 60; let low = 0, high = 1; for (let i = 0; i < 12; i++) { const half = (low + high) / 2; minuteAt(way, half * way.long) < minutes ? low = half : high = half } return low }
-    let u
-    if (moment < noon) u = leaving < rise ? clamp(point(rise), .12, .88) : mix(.12, .5, clamp((leaving - rise) / (noon - long / 2 - rise), 0, 1))
-    else u = last > set ? clamp(leaving > set ? 0 : point(set), .12, .88) : mix(.5, .88, clamp((moment - noon) / (set - long / 2 - noon), 0, 1))
-    const riding = smooth(1, 1.8, cam.zx), here = at(uAt(W / 2)), then = mix(leaving + minuteAt(way, u * way.long) * 60, here, riding)
-    const e = sunAt(then).height, x = mix(W / 2 + (u - .5) * W * ROOM, W * (.5 + .34 * clamp((here - noon) / (noon - rise), -1, 1)), riding)
-    const y0 = crest(3, x) + 6, y = e > 0 ? y0 - e * (y0 - bottom * .1) / 46 : y0 - e * 7
-    const age = moonAge(moment), turn = ((moment - noon) / 240 - 360 * age) * Math.PI / 180
-    const tilt = 23.44 * Math.PI / 180 * Math.sin(((moment / 86400 - 20532.9) / 365.2422 + age) * 2 * Math.PI), lat = .295
-    const moon = Math.asin(Math.sin(lat) * Math.sin(tilt) + Math.cos(lat) * Math.cos(tilt) * Math.cos(turn)) * 180 / Math.PI
-    // The moon stays where it is night: after the sunset on the way, or before the sunrise
-    const from = last > set && leaving < set ? xOf(point(set)) + W * .16 : W * .1, to = leaving < rise && last > rise ? xOf(point(rise)) - W * .16 : W * .9
-    let mx = clamp(W * (.5 + .4 * Math.sin(turn)), Math.min(from, W * .9), Math.max(to, W * .1)), low = y
-    const my = crest(3, mx) - 4 - moon * (crest(3, mx) - bottom * .16) / 80, big = (narrow ? 19 : 25) * (1 + .3 * smooth(14, 0, e)), round = narrow ? 15 : 19
-    let dark = column4(3, mx) * (1 - .92 * column4(0, mx))
-    if (veil.box) { // nothing bright stays behind white words: the moon goes to their right, and the sun waits under them
-      const [, , right, under] = veil.box, beside = right + round + 14, over = smooth(under + round + 26, under + round - 4, my) * gloom
-      mx = mix(mx, Math.max(mx, beside), over)
-      if (beside > W - round - 6) dark *= 1 - over
-      low = mix(y, Math.max(y, under + big + 5), smooth(right + big + 24, right + big - 4, x) * gloom)
+  /** The sun and the moon share one arc, from left to right like the bar of hours: the finger takes them along.
+      On the picture it is also later to the right, so each one is over the part of the road that is at its own hour. */
+  function follow(body) {
+    let low = -.4, high = 1.4
+    for (let i = 0; i < 14; i++) { const half = (low + high) / 2; .5 + ARC * body(at(uAt(half * W))).side > half ? low = half : high = half }
+    return { x: low * W, ...body(at(uAt(low * W))) }
+  }
+  /** The top of the highest arc that never passes behind the words or the buttons. */
+  function summit(left, right, big) {
+    const gap = big + 9, last = Math.min(left, right) - big * .9
+    const free = top => { for (let s = -1; s <= 1.01; s += .1) { const x = W * (.5 + ARC * s), low = mix(left, right, (s + 1) / 2), y = low - (low - top) * (1 - s * s); if (veil.all.some(([a, b, c, d]) => x > a - gap && x < c + gap && y > b - gap && y < d + gap)) return false } return true }
+    for (let top = big + 14; top < last; top += 6) if (free(top)) return top
+    return last
+  }
+  let peak = null
+  function lights(dt) {
+    const rim = x => { let y = 0; for (let i = -3; i <= 3; i++) y += crest(3, x + i * W * .03); return y / 7 } // the far mountains without their stones
+    const left = rim(W * (.5 - ARC)), right = rim(W * (.5 + ARC)), big = narrow ? 19 : 25, wanted = summit(left, right, big)
+    peak = peak == null || calm.matches ? wanted : mix(peak, wanted, 1 - Math.exp(-dt * 5))
+    const put = ({ x, side, height }, size) => {
+      const low = mix(left, right, (x / W - .5 + ARC) / (2 * ARC)), y = height > 0 ? low - (low - peak) * (1 - side * side) : low - height * 7
+      const near = veil.all.reduce((least, [a, b, c, d]) => Math.min(least, Math.hypot(Math.max(a - x, 0, x - c), Math.max(b - y, 0, y - d))), 99) // without room for the arc, it goes out next to the words
+      return [x, y, size * (1 + .3 * smooth(16, 0, height)), smooth(size * .5, size + 5, near)]
     }
-    const warm = tones(sunAt(then))[3]
-    sun = { u, e, x, y: low, glow: rgb(warm).map(v => v / 255), rise, set,
-      disc: [x, low, big, smooth(-8, 1, e) * smooth(-8, 0, e)],
-      moon: [mx, my, round, dark * smooth(-1, 5, moon)], age }
+    const day = follow(sunAt), night = follow(moonAt), disc = put(day, big), moon = put(night, big * .84)
+    disc[3] *= smooth(-9, -1, day.height); moon[3] *= smooth(-3, 2, night.height) * column4(3, moon[0])
+    sun = { x: disc[0], y: disc[1], e: day.height, disc, moon, age: night.age, lean: night.lean }
   }
 
   // ---- What is painted over the land: the road, the lights of the towns, the van and the rain
@@ -187,15 +189,17 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     last = now
     moving?.fn?.(dt)
     if (colours) weather()
-    lights()
+    owed.heights ||= shapes; owed.colours ||= colours
+    lights(dt)
     const dpr = Math.min(devicePixelRatio || 1, sharp)
     if (show.land > .003) {
       if (land) {
-        if (shapes) land.heights(shown)
-        if (colours) { land.colours(tint); land.weather(air) }
-        const values = { size: [W, canvas.height / dpr], px: dpr, time: calm.matches ? 12 : now / 1000 % 5000, span, sky: skyline(), meadow: meadow + cam.dy * 1.2 + late(0) * 1.4, age: sun.age, drift: drift(), slant: wind[TINTS >> 1] * .06, near: near * Math.sqrt(cam.zy),
+        if (owed.heights) land.heights(shown)
+        if (owed.colours) { land.colours(tint); land.weather(air) }
+        owed.heights = owed.colours = false
+        const values = { size: [W, canvas.height / dpr], px: dpr, time: calm.matches ? 12 : now / 1000 % 5000, span, sky: skyline(), meadow: meadow + cam.dy * 1.2 + late(0) * 1.4, age: sun.age, lean: sun.lean, drift: drift(), slant: wind[TINTS >> 1] * .06, near: near * Math.sqrt(cam.zy),
           zoom: [0, 1, 2, 3].map(k => zoom(k) * ROOM), mid: [0, 1, 2, 3].map(mid), push: FAR.map(f => look.push * f[1]), base: [0, 1, 2, 3].map(base), tall: [0, 1, 2, 3].map(tall),
-          sun: sun.disc, high: smooth(1, 24, sun.e), moon: sun.moon, glow: sun.glow, veil: veil.dark ? [.05, .17, .16, veil.much] : [1, 1, 1, veil.much], words: veil.box ?? [0, -999, 0, -999] }
+          sun: sun.disc, high: sun.e, moon: sun.moon, veil: [...VEIL[veil.dark ? 'dark' : 'light'].map(v => v / 255), veil.much], under: veil.box?.[3] ?? -999 }
         if (veil.box && show.land === 1 && (stale || now - looked > 700) && land.look(values, veil.box)) { looked = now; stale = false }
         land.draw(values)
       } else plain()
@@ -251,7 +255,8 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     const dpr = canvas.height / (framed ? H : Math.min(H, bottom + 70)), at = (row, x) => { const j = clamp(Math.round(place(uAt(x)) * TINTS), 0, TINTS - 1), i = (row * TINTS + j) * 4; return `rgb(${tint[i]} ${tint[i + 1]} ${tint[i + 2]})` }
     flat.setTransform(dpr, 0, 0, dpr, 0, 0)
     for (let x = 0; x < W; x += 6) { const g = flat.createLinearGradient(0, 0, 0, skyline()); [0, .45, .68, .84, 1].forEach((o, r) => g.addColorStop(o, at(r, x))); flat.fillStyle = g; flat.fillRect(x, 0, 7, H) }
-    if (sun.disc[3] > .05) { flat.fillStyle = '#fff3cf'; flat.beginPath(); flat.arc(sun.disc[0], sun.disc[1], sun.disc[2], 0, 7); flat.fill() }
+    for (const [[x, y, size, much], colour] of [[sun.disc, '#ffe08a'], [sun.moon, '#f7f1de']]) { flat.globalAlpha = much; flat.fillStyle = colour; flat.beginPath(); flat.arc(x, y, size, 0, 7); flat.fill() }
+    flat.globalAlpha = 1
     for (const [k, row] of [[3, 5], [2, 6], [1, 7], [0, 8]]) { flat.fillStyle = at(row, W / 2); flat.beginPath(); flat.moveTo(0, H); for (let x = 0; x <= W; x += 2) flat.lineTo(x, crest(k, x)); flat.lineTo(W, H); flat.fill() }
   }
   /** More or less what is behind the text, for when the graphics card cannot tell. */
@@ -317,8 +322,8 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     pass(pose, u, speed = 0) { if (moving) moving.pose = pose; speedOf = speed; km = clamp(u, 0, 1) * way.long; tell() },
     scale, uAt, unit: () => ({ xOf, high: u => high(0, u), base: base(0), ground, tall: tall(0), room: W * ROOM * cam.zx, bottom }),
     slope() { let most = 0; for (let i = Math.ceil(place(0) * COLUMNS); i < place(1) * COLUMNS - 1; i++) most = Math.max(most, Math.abs(shown[i * 4 + 4] - shown[i * 4]) * COLUMNS / WIDE); return most * span / (W * ROOM) },
-    /** Where the words over the sky are: [left, top, right, bottom], or nothing. */
-    set words(box) { veil.box = box; stale = true; wake() },
+    /** Where the words over the sky are, [left, top, right, bottom] or nothing, and everything that covers it. */
+    write(box, all) { veil.box = box; veil.all = all; stale = true; wake() },
     /** How high the road will get between two places of the window, once everything is still. */
     roof(a, b) { const n = way.relief.length - 1; let most = 0; way.relief.forEach(([, z], i) => { const x = xOf(i / n); if (x > a - 14 && x < b + 14) most = Math.max(most, z) }); return ground - most / TOP * span },
     /** How many times taller than it is the relief looks. */

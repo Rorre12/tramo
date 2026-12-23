@@ -69,11 +69,13 @@ export const css = c => `rgb(${rgb(c).join(' ')})`
 const light = c => { const [r, g, b] = c.map(v => linear(v / 255)); return .2126 * r + .7152 * g + .0722 * b }
 const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
 const INK = [13, 43, 41], PAPER = [255, 255, 255]
-/** Which text reads better over some colours (RGB from 0 to 255), and how much veil it needs behind to reach 5 to 1. */
+export const VEIL = { dark: [10, 29, 42], light: PAPER } // the top of the sky turns to one of these behind the words
+/** Which text reads better over some colours (RGB from 0 to 255), and how much veil it needs behind to reach 5 to 1.
+    A dark veil looks like the evening and a white one over the night looks like a stain: that is why it counts three times. */
 export function textOver(colors, was) {
   const sorted = colors.map(c => [light(c), c]).sort((a, b) => a[0] - b[0]), end = sorted.length - 1
   const need = (text, veil, [, c]) => { let much = 0; while (much < .9 && ratio(light(c.map((v, i) => mix(v, veil[i], much))), light(text)) < 5) much += .03; return much }
-  const ink = need(INK, PAPER, sorted[Math.round(end * .015)]), paper = need(PAPER, INK, sorted[Math.round(end * .985)]) // over the darkest and over the brightest
-  const dark = was ? paper <= ink + .1 : paper < ink - .1 // it does not blink at the limit
+  const ink = need(INK, VEIL.light, sorted[Math.round(end * .015)]), paper = need(PAPER, VEIL.dark, sorted[Math.round(end * .985)]) // over the darkest and over the brightest
+  const dark = was ? paper <= ink * 3 + .1 : paper < ink * 3 - .1 // it does not blink at the limit
   return { dark, veil: dark ? paper : ink }
 }
