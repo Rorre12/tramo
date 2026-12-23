@@ -376,6 +376,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     map, show, here, hours, layers, touch, tip,
     get mine() { return mine },
     hour(at) { leaving = at; soon() },
+    rained() { painted = null; soon() }, // there is a newer forecast
     /** While the landscape is in front nothing is painted here; when it wakes up it takes the hour that was chosen there. */
     sleep() { asleep = true },
     wake(at) { asleep = false; leaving = at; hours(at); soon() },

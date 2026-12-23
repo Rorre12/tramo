@@ -192,7 +192,7 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
     show, face, ahead, words: () => { if (map) words(map.label()) },
     get shown() { return shown }, get landed() { return landed }, get map() { return map },
     /** Another way or another place while the map is open. */
-    way({ way, trip, board, leaving }) { whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown) map.frame(false, 1200) },
+    way({ way, trip, board, leaving }, stay) { if (!stay) whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown && !stay) map.frame(false, 1200) },
     hour(at) { if (told) map.tip(null); map?.hour(at) },
     resize() { if (!map) return; map.resize(); if (shown && !map.mine) map.frame(whole, 0) },
     pause(value) { if (map && shown) map.pause(value) },

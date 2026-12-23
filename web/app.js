@@ -235,7 +235,7 @@ function open(event) {
 
 // ---- Choosing
 
-function take(next, { quick = false } = {}) {
+function take(next, { quick = false, stay = false } = {}) {
   if (riding) { riding.abort(); riding = null }
   way = next
   const picked = hours.show(way, board.now, chosen)
@@ -247,12 +247,12 @@ function take(next, { quick = false } = {}) {
   scene.setWay(way, { leaves: leaving, quick: quick || passage.shown, closures: shut })
   labels.show(way, signs); labels.hours(way, leaving); setTimeout(() => { if (!passage.shown) labels.enter() }, quick || calm.matches ? 0 : 520)
   header(); phrase(); fill(); controls()
-  passage.way(now())
+  passage.way(now(), stay)
   document.title = `Tuxtla a ${trip.name}${way.state === 'none' ? '' : `: ${STATE[way.state].toLowerCase()}`} | Tramo`
 }
 let asked = 0
 async function choose(id, options) {
-  const mine = ++asked
+  const mine = ++asked, same = trip?.id === id ? way.name : null // with fresh data, who was looking at another way stays there
   document.body.classList.add('busy')
   try {
     const fresh = await api('/trips/' + id)
@@ -261,7 +261,7 @@ async function choose(id, options) {
     trip = fresh; board.now = fresh.now
     if (location.hash.slice(1).split('/')[0] !== id) history.replaceState(history.state, '', '#' + id + (passage.shown ? '/mapa' : ''))
     store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 4))
-    take(trip.ways[0], options)
+    take(trip.ways.find(w => w.name === same) ?? trip.ways[0], options)
     say(`Tuxtla a ${trip.name}. ${STATE[way.state]}.`)
   } catch (error) {
     if (!trip) throw error
@@ -296,16 +296,22 @@ const cross = (stop, signal) => new Promise(done => {
   const from = scene.km > stop * .97 ? 0 : scene.km, end = animate(2500 + 7500 * (stop - from) / way.long, t => { if (!signal.aborted) { scene.putAt(from + (stop - from) * (t < .5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2)); passage.map?.touch() } }, () => done('there'))
   signal.addEventListener('abort', () => { end(); done('left') })
 })
+const readAt = b => b.sources.forecast.read_at
+/** The rain of the whole state, for the map and for the list of places. */
+const readRain = () => api('/rain').then(r => { rain = r; picker.update({ rain }); passage.map?.rained() }, () => {})
 async function refresh() {
-  if (!trip || board.replay) return
+  if (!trip || board.replay || riding || hours.held) return
   try {
     const fresh = await api('/board')
-    const same = JSON.stringify([fresh.events, fresh.reports]) === JSON.stringify([board.events, board.reports])
+    const news = b => JSON.stringify([b.events, b.reports, readAt(b)]), same = news(fresh) === news(board)
+    if (readAt(fresh) !== readAt(board)) readRain()
     board = fresh; alone(false)
-    same ? hours.tick(fresh.now) : choose(trip.id, { quick: true })
+    same ? hours.tick(fresh.now) : choose(trip.id, { quick: true, stay: true })
   } catch { alone() } // and it tries again in a minute
 }
 setInterval(() => { if (!document.hidden) refresh() }, 60000)
+/** A server that has just started takes a few seconds to read the forecast. */
+function untilRain(tries = 12) { if (tries && !board.replay && !readAt(board)) setTimeout(() => refresh().then(() => untilRain(tries - 1)), 4000) }
 addEventListener('offline', () => { if (board && !board.replay) alone() }); addEventListener('online', refresh)
 
 // ---- Start
@@ -316,7 +322,7 @@ async function start() {
   const known = id => places.some(p => p.id === id)
   const id = known(wanted) ? wanted : store.read('recent', []).find(known) ?? 'pichucalco'
   picker = createPicker({ dialog: $('picker'), wide, places, store, onpick: choose, onmap: () => passage.show(true, { all: true }) })
-  const forecast = api('/rain').then(r => { rain = r; picker.update({ rain }) }, () => {})
+  const forecast = readRain()
   $('where').addEventListener('click', async () => { await Promise.race([forecast, new Promise(done => setTimeout(done, 350))]); picker.open({ board, rain, at: chosen, current: trip.id }) })
   const mapped = location.hash.endsWith('/mapa')
   await choose(id, { quick: true })
@@ -324,7 +330,7 @@ async function start() {
   if (mapped) passage.show(true, { quick: true, history: false })
   document.body.classList.remove('loading')
   if (!calm.matches && !mapped) enter()
-  idle()
+  idle(); untilRain()
   if (!store.read('hinted', false)) setTimeout(() => hours.hint(), 1600)
 }
 /** The first time everything arrives in order: the far mountains, the near one, the road and then the names. */
