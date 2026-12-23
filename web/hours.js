@@ -106,7 +106,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
     if (i < first && day > midnight(now)) { day -= 86400; fill(HOURS - 1) } else if (i >= HOURS) { if (day + 86400 < midnight(now) + 3 * 86400) { day += 86400; fill(0) } else return } else if (i >= first) return at.go(i, .3)
     const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n))
   }
-  function rainWords(o) { return !o ? 'Sin pronóstico para esa hora.' : o.worst ? `${RAIN[strength(o.rain_mm)]} cerca de ${o.worst}.` : 'Sin lluvia pronosticada en el camino.' }
+  function rainWords(o) { return !o ? 'Sin pronóstico para esa hora.' : o.worst ? `${RAIN[strength(o.rain_mm)]} en ${o.worst}.` : 'Sin lluvia pronosticada en el camino.' }
 
   return {
     /** wanted: the departure hour (seconds) that was chosen, or null to choose one. */

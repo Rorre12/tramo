@@ -48,7 +48,7 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
     raf = 0
     const dt = Math.min(.05, (now - last) / 1000); last = now
     part = clamp(part + (shown ? dt : -dt) / SECONDS, 0, 1)
-    seen = clamp(seen + (map && shown ? dt : -dt) / .32, 0, 1)
+    if (map && shown) seen = Math.min(1, seen + dt / .32) // the map arrives when it is ready, and then it stays under the wire
     paint()
     const done = shown ? part === 1 && seen === 1 : part === 0
     if (done) finish(); else raf = requestAnimationFrame(tick)
@@ -64,7 +64,7 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
   function finish() {
     landed = shown
     if (shown) { map.reveal(true); setTimeout(() => { if (landed) { scene.show.line = null; stage.style.visibility = 'hidden' } }, calm.matches ? 0 : 200) } // the wire leaves when the road is there
-    else { scene.show.line = null; scene.show.land = 1; land.style.opacity = ''; land.style.transform = '' }
+    else { scene.show.line = null; scene.show.land = 1; land.style.opacity = ''; land.style.transform = ''; map?.sleep() }
     document.body.classList.toggle('on-map', shown)
     onchange(shown, true)
   }
@@ -78,14 +78,27 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
       fresh.resize(); fresh.hour(leaving); fresh.show(way, trip, board); fresh.here(scene.here(), false); fresh.reveal(false); fresh.layers(on, cloudy); fresh.frame(whole, 0)
       await fresh.settled()
       map = fresh
+      if (!shown) map.sleep()
       return fresh
     })().catch(error => { console.warn('map', error); loading = null; broken = true; throw error })
+  }
+
+  /** Without spending the data of a phone: on Wi-Fi, or on a computer, the map is made while nobody touches anything and then it opens at once. */
+  function ahead() {
+    const net = navigator.connection, free = net?.type ? /wifi|ethernet/.test(net.type) : !matchMedia('(pointer: coarse)').matches
+    if (!loading && !broken && free && !net?.saveData) load().catch(() => {})
+  }
+  /** Making the map stops the page for some moments. Meanwhile the landscape comes closer, which the screen can do by itself. */
+  function lean() {
+    const near = stage.animate([{ scale: 1 }, { scale: 1.05 }], { duration: 1100, easing: 'cubic-bezier(.35,0,.25,1)', fill: 'forwards' })
+    return () => { stage.animate([{ scale: getComputedStyle(stage).scale }, { scale: 1 }], { duration: 380, easing: 'ease-in-out' }); near.cancel() }
   }
 
   async function show(next, { all = false, quick = false, history: write = true } = {}) {
     if (next === shown) { if (next && all !== whole) { whole = all; map?.frame(whole); buttons() } return }
     whole = all; open = false
-    if (!next && map) map.reveal(false)
+    if (!next) { map?.reveal(false); document.body.classList.remove('on-map') } // what is written over the map goes first
+    if (next) map?.wake(state().leaving)
     if (!next || map) { const was = shown; shown = next; aim(); shown = was }
     else if (!wire || part === 0) { shown = true; aim() }
     shown = next; landed = false; broken = false
@@ -94,11 +107,17 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
     onchange(shown, false); face(); buttons()
     if (calm.matches || quick) {
       if (next) { try { await load() } catch { return fail() } }
-      part = next ? 1 : 0; seen = part; paint(); finish()
+      part = next ? 1 : 0; if (next) seen = 1; paint(); finish()
       return
     }
+    if (next && !map) {
+      const back = lean(), ready = load()
+      ready.then(() => { words(map.label()) }, fail)
+      await Promise.race([ready, new Promise(done => setTimeout(done, 1300))]).catch(() => {})
+      back()
+      if (!shown) return // it was turned back while it waited
+    }
     go()
-    if (next) load().then(() => { words(map.label()) }, fail)
   }
   function fail() {
     if (!shown) return
@@ -159,12 +178,17 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
   flip.addEventListener('click', () => show(!shown))
   new ResizeObserver(() => { box.style.setProperty('--legend', legend.offsetHeight + 'px') }).observe(legend)
   for (const type of ['pointerenter', 'pointerdown', 'focus']) flip.addEventListener(type, () => { import('./map.js').catch(() => {}) }, { once: true })
-  addEventListener('popstate', () => { const wanted = Boolean(history.state?.map); if (wanted !== shown && !history.state?.picker) show(wanted, { history: false }) })
+  addEventListener('popstate', () => {
+    const wanted = Boolean(history.state?.map)
+    if (wanted === shown || history.state?.picker) return
+    history.replaceState(history.state, '', '#' + state().trip.id + (wanted ? '/mapa' : '')) // the destination may have changed since then
+    show(wanted, { history: false })
+  })
   frame.addEventListener('pointerdown', () => map?.touch(), { passive: true })
   document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !shown) return; if (open) { open = false; buttons(); tools.querySelector('.round').focus() } else if (told) map.tip(null) })
 
   return {
-    show, face,
+    show, face, ahead,
     get shown() { return shown }, get landed() { return landed }, get map() { return map },
     /** Another way or another place while the map is open. */
     way({ way, trip, board, leaving }) { whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown) map.frame(false, 1200) },

@@ -174,7 +174,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   // ---- The hour: rain, night and the lights of the towns
 
   const moment = () => leaving + (way ? minuteAt(way, km) * 60 : 0)
-  let painted = null, dirty = 0
+  let painted = null, dirty = 0, asleep = false
   function paint() {
     dirty = 0
     const at = moment(), h = sunAt(at).height, dark = smooth(-1, -10, h), dusk = smooth(12, 1, h) * (1 - dark)
@@ -195,7 +195,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     }
     onlabel?.({ at, most: field.most })
   }
-  const soon = () => { dirty ||= requestAnimationFrame(paint) }
+  const soon = () => { if (!asleep) dirty ||= requestAnimationFrame(paint) }
   let tight = null, asked = 0, far = false
   function hours(at) { // names of the towns with the hour you go by
     if (!way) return
@@ -371,6 +371,9 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   return {
     map, show, here, hours, layers, touch, tip,
     hour(at) { leaving = at; soon() },
+    /** While the landscape is in front nothing is painted here; when it wakes up it takes the hour that was chosen there. */
+    sleep() { asleep = true },
+    wake(at) { asleep = false; leaving = at; hours(at); soon() },
     /** Fits the trip, or the whole state, in the free part of the window. */
     frame(whole, ms = 900) {
       for (const id of ['towns', 'stops']) map.setFilter(id, whole ? ['get', 'end'] : null)

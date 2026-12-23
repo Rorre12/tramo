@@ -71,7 +71,7 @@ export function buzz(ms = 8) {
   if (now - buzzed > 40) { buzzed = now; navigator.vibrate?.(ms) }
 }
 
-const FLICK = 500, AHEAD = .2 // px/s, and how many seconds ahead that speed is taking it
+const FLICK = 500, AHEAD = .2, MEANT = 44 // px/s; how many seconds ahead that speed is taking it; and px that are already an intention
 /** Let go slowly it settles without bouncing; the harder it is thrown, the more it bounces. */
 const feel = v => { const t = smooth(FLICK * .4, FLICK * 1.6, Math.abs(v)); return { response: mix(.344, .26, t), damping: mix(.94, .65, t) } }
 
@@ -91,7 +91,7 @@ export function sheet({ el, body, stops, onmove = () => {}, onlevel = () => {} }
   const down = (id, x, y, t) => {
     if (drag || off) return
     gesture.owner = null; pull = null; size = el.offsetHeight
-    drag = { id, x, y, from: hard(s.x), caught: s.moving, on: false }
+    drag = { id, x, y, from: hard(s.x), caught: s.moving, on: false, level }
     if (drag.caught) s.hold()
     track.reset(); track.add(t, y)
   }
@@ -106,13 +106,15 @@ export function sheet({ el, body, stops, onmove = () => {}, onlevel = () => {} }
     s.hold(soft(drag.raw))
   }
   const up = (t, cancelled) => {
-    const { on, caught, raw } = drag
+    const { on, caught, raw, from, level: was } = drag
     drag = null
     if (!on) { if (caught) go(nearest(s.x)); return }
     ended = t
     let v = cancelled ? 0 : track.velocity(t)
-    const y = s.x, near = nearest(y + v * AHEAD), next = v > 0 ? tops.findIndex(p => p > y) : tops.findLastIndex(p => p < y)
-    const i = Math.abs(v) >= FLICK && next >= 0 ? v > 0 ? Math.max(near, next) : Math.min(near, next) : near
+    const y = s.x, near = nearest(y + v * AHEAD), way = Math.sign(raw - from), next = v > 0 ? tops.findIndex(p => p > y) : tops.findLastIndex(p => p < y)
+    let i = near
+    if (Math.abs(v) >= FLICK && next >= 0) i = v > 0 ? Math.max(near, next) : Math.min(near, next)
+    else if (near === was && Math.abs(raw - from) > MEANT && v * way > -60) i = clamp(was + way, 0, tops.length - 1) // slow and short, but it was on purpose
     if (raw < tops[0]) v *= slowed(tops[0] - raw, size); else if (raw > tops.at(-1)) v *= slowed(raw - tops.at(-1), size)
     go(i, v)
   }

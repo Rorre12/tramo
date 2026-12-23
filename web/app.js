@@ -65,7 +65,10 @@ function measure() {
 }
 new ResizeObserver(measure).observe($('window')); new ResizeObserver(measure).observe($('hours'))
 for (const query of [wide, beside]) query.addEventListener('change', measure)
-for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(type, () => scene.touch(), { passive: true })
+for (const type of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart']) addEventListener(type, () => { scene.touch(); idle() }, { passive: true })
+let waiting = 0
+/** What can be prepared waits until nobody is touching anything. */
+function idle() { clearTimeout(waiting); waiting = setTimeout(() => document.hidden || riding || $('picker').open || !trip ? idle() : passage.ahead(), 2500) }
 
 // ---- The other view: the same trip on the live map
 
@@ -79,7 +82,7 @@ passage = createPassage({
     return wide.matches ? { top: top + 6, left: 90, right: 130, bottom: low() + 90 } : { top, left: whole ? 22 : 54, right: whole ? 22 : 54, bottom: low() + (whole ? 90 : short ? 116 : 130) }
   },
   onchange(shown, done) {
-    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); shown ? labels.leave() : labels.here(null, false) }
+    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); labels.leave(); if (!shown) labels.here(null, false) }
     else if (!shown) { labels.choose(way); labels.enter(); phrase() }
     controls(); rest()
   },
@@ -115,15 +118,23 @@ function swap(node, text) {
 }
 const eventsOf = way => way.events.map(id => board.events.find(e => e.event === id)).filter(Boolean)
 
+/** A name that does not fit in one line takes the two. */
+function long() {
+  const box = $('where'), name = box.querySelector('b')
+  if (!name) return
+  box.classList.remove('long'); box.classList.toggle('long', name.scrollWidth > name.clientWidth + 1)
+}
+new ResizeObserver(long).observe($('where')); document.fonts?.ready.then(long)
 function header() {
   $('title').textContent = `De Tuxtla a ${trip.name}`
   put($('where'), el('span', {}, el('small', {}, 'De Tuxtla a '), el('b', {}, trip.name)), icon('down', 22))
+  long()
   put($('ways'), trip.ways.length > 1 ? trip.ways.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
     w.kind === 'detour' ? icon('sign', 18) : w.state === 'none' ? null : el('span', { class: `dot ${w.state}` }, icon(w.state, 14), el('span', { class: 'sr' }, STATE[w.state])), `${w.name} `, el('span', {}, duration(w.minutes)))) : [])
 }
 function phrase() {
   const box = $('say'), events = eventsOf(way), worst = events.find(e => e.state === way.state), option = hours.option(chosen)
-  const rain = option?.worst ? `${RAIN[strength(option.rain_mm)]} cerca de ${option.worst}` : option ? 'Sin lluvia en el camino' : 'Sin pronóstico para esa hora'
+  const rain = option?.worst ? `${RAIN[strength(option.rain_mm)]} en ${option.worst}` : option ? 'Sin lluvia en el camino' : 'Sin pronóstico para esa hora'
   const key = trip.id + way.name + way.state
   if (box.dataset.key !== key) {
     box.dataset.key = key; box.className = `say ${way.state}`
@@ -136,12 +147,16 @@ function phrase() {
     swap(title, worst.where.replace(/^.*?, km/, 'Km'))
     swap(line, rain + '.')
   } else {
-    swap(title, rain)
+    swap(title, rain); title.classList.toggle('long', rain.length > 27)
     if (!line.textContent) line.textContent = way.kind === 'detour' ? 'Sin avisos en este otro camino, pero no sabemos cómo está hoy.' : 'Sin avisos oficiales. Eso no confirma que esté abierta.'
   }
   better = way.weather.days.map(d => d.best).find(b => b && dayWord(b.at, board.now) === dayWord(chosen, board.now))
   tip.hidden = Boolean(worst) || !better || !option || strength(better.rain_mm) >= strength(option.rain_mm) || better.at < board.now - 3600
-  if (!tip.hidden) swap(tip.lastChild, `Menos lluvia si sales ${shortHour(better.at)}`)
+  if (!tip.hidden) {
+    swap(tip.lastChild, `Menos lluvia si sales ${shortHour(better.at)}`)
+    const r = tip.getBoundingClientRect(), all = $('window').getBoundingClientRect()
+    tip.hidden = scene.roof(r.left - all.left, r.right - all.left) < r.bottom - all.top + 9 // the sun over the bar also says it
+  }
   scene.veil.to = box.getBoundingClientRect().bottom - $('window').getBoundingClientRect().top
 }
 let better = null
@@ -208,7 +223,7 @@ function take(next, { quick = false } = {}) {
   const shut = signs.filter(s => s.event.status === 'closed').map(s => s.km)
   way.shut = shut.length ? Math.min(...shut) : null
   scene.setWay(way, { leaves: leaving, quick: quick || passage.shown, closures: shut })
-  labels.show(way, signs); labels.hours(way, leaving); setTimeout(() => labels.enter(), quick || calm.matches ? 0 : 520)
+  labels.show(way, signs); labels.hours(way, leaving); setTimeout(() => { if (!passage.shown) labels.enter() }, quick || calm.matches ? 0 : 520)
   header(); phrase(); fill(); controls()
   passage.way(now())
   document.title = `Tuxtla a ${trip.name}${way.state === 'none' ? '' : `: ${STATE[way.state].toLowerCase()}`} | Tramo`
@@ -282,6 +297,7 @@ async function start() {
   if (mapped) passage.show(true, { quick: true, history: false })
   document.body.classList.remove('loading')
   if (!calm.matches && !mapped) enter()
+  idle()
   if (!store.read('hinted', false)) setTimeout(() => hours.hint(), 1600)
 }
 /** The first time everything arrives in order: the far mountains, the near one, the road and then the names. */
@@ -292,9 +308,10 @@ function enter() {
     scene.show.rise = clamp(ms / 900, 0, 1); scene.show.road = inOut(clamp((ms - 420) / 900, 0, 1)); scene.show.rain = smooth(800, 1400, ms); scene.show.car = smooth(380, 620, ms)
   })
 }
+addEventListener('hashchange', () => { const id = location.hash.slice(1).split('/')[0]; if (trip && id !== trip.id && places.some(p => p.id === id)) choose(id) })
 start().catch(error => {
   console.error(error)
   document.body.classList.remove('loading')
   $('say').replaceChildren(el('h2', {}, 'No pudimos leer los avisos'), el('p', {}, 'Revisa tu conexión y vuelve a intentar. Mientras tanto, consulta a Protección Civil.'))
 })
-globalThis.tramo = { scene, hours, tab, labels, passage }
+globalThis.tramo = { scene, hours, tab, labels, passage, choose }

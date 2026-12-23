@@ -259,9 +259,9 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
   }
   function resize(width, height, floorAt, whole = false) {
     W = width; H = height; bottom = floorAt; narrow = W < 640; framed = whole
-    span = narrow ? clamp(bottom * .44, 170, 250) : clamp(bottom * .5, 220, 380)
+    span = narrow ? clamp(bottom * .41, 160, 250) : clamp(bottom * .48, 215, 380)
     meadow = bottom - (narrow ? 12 : 18); near = narrow ? 1 : 1.35
-    ground = bottom - (narrow ? 74 : 92)
+    ground = bottom - (narrow ? bottom < 460 ? 66 : 74 : 92)
     many = clamp(W * bottom / 260000, .5, 1)
     ratio = Math.min(devicePixelRatio || 1, 2)
     over.width = Math.ceil(W * ratio); over.height = Math.ceil(H * ratio)
@@ -304,6 +304,8 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     pass(pose, u, speed = 0) { if (moving) moving.pose = pose; speedOf = speed; km = clamp(u, 0, 1) * way.long; tell() },
     scale, uAt, unit: () => ({ xOf, high: u => high(0, u), base: base(0), ground, tall: tall(0), room: W * ROOM * cam.zx, bottom }),
     slope() { let most = 0; for (let i = Math.ceil(place(0) * COLUMNS); i < place(1) * COLUMNS - 1; i++) most = Math.max(most, Math.abs(shown[i * 4 + 4] - shown[i * 4]) * COLUMNS / WIDE); return most * span / (W * ROOM) },
+    /** How high the road will get between two places of the window, once everything is still. */
+    roof(a, b) { const n = way.relief.length - 1; let most = 0; way.relief.forEach(([, z], i) => { const x = xOf(i / n); if (x > a - 14 && x < b + 14) most = Math.max(most, z) }); return ground - most / TOP * span },
     /** How many times taller than it is the relief looks. */
     get taller() { return way ? span / TOP / (W * ROOM / (way.long * 1000)) : 1 },
     points: (n = 160) => Array.from({ length: n + 1 }, (_, i) => { const x = xOf(i / n); return [x, floor(x)] }),
