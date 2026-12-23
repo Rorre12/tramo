@@ -601,6 +601,18 @@ class BeforeLeaving(unittest.TestCase):
         self.bot.deliver(self.store.add_notice(check(draft(hours=48, status="open"), TRIPS, NOW)))
         self.assertEqual(len(self.bot.api.sent), before + 1)
 
+    def test_who_asks_during_a_closure_hears_about_it_now_and_also_its_correction(self):
+        notice = self.store.add_notice(check(draft(hours=48), TRIPS, NOW))
+        for chat, at in ((1, f"{self.AT}:h"), (2, "202612080930")):  # one leaves tomorrow and the other one now
+            self.press(f"go:pichucalco:{at}", chat=chat)
+        (chat, text), = self.bot.api.sent
+        self.assertEqual((chat, "Cierre total: Federal 195" in text, "Tu viaje: Tuxtla a Pichucalco" in text), (1, True, True))
+        self.assertIn("Cierre total: Federal 195", self.bot.api.last("editMessageText")["text"])
+        self.bot.deliver(notice)
+        self.assertEqual(len(self.bot.api.sent), 1)  # nobody gets it twice
+        self.bot.deliver_correction(notice)
+        self.assertEqual(sorted(chat for chat, _ in self.bot.api.sent[1:]), [1, 2])
+
     def test_a_server_that_was_off_says_so(self):
         for chat, until in ((1, self.SIX + 4 * HOUR), (2, self.SIX + HOUR)):
             self.store.add_departure(chat, "pichucalco", self.SIX, until, self.SIX - HOUR)

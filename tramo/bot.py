@@ -126,7 +126,9 @@ class Bot:
                    if before and before["leave_at"] != leave_at else "")
         if not options:  # there is no time to wait: this is what is known now
             text, keys = self.note({"trip": trip, "leave_at": leave_at, "until": until, "write_at": now}, now)
+            self._told(chat, trip)
             return changed + text, keys
+        self._tell_now(chat, trip)
         return (f"Listo. Te escribo {leaving.when(options[choice], now)} Te diré qué avisos y qué lluvia hay en tu camino a {name}.\n\n"
                 f"Sales {leaving.when(leave_at, now)} Si sale un aviso oficial antes de que llegues, te lo mando en ese momento.\n\n"
                 + changed + leaving.NOT_A_GOOD_SIGN,
@@ -230,12 +232,23 @@ class Bot:
     def _follow(self, chat, screen, trip):
         on = self.store.toggle(chat, trip)
         self._show(chat, screen, *self.card(chat, trip))
-        if on:  # whoever arrives during a closure must hear about it now
-            events = board(self.store, self.trips, self.clock.now())["events"]
-            for event in events:
-                if trip in event["trips"] and not event["expired"]:
-                    self._send_notice(self.store.notice(event["id"]), chat, event["trips"], events)
+        if on:
+            self._tell_now(chat, trip)
         return ("Te avisaré de " if on else "Ya no te avisaré de ") + self.name(trip)
+
+    def _tell_now(self, chat, trip):
+        """Whoever arrives during a closure must hear about it now, and not with the next notice."""
+        events = board(self.store, self.trips, self.clock.now())["events"]
+        for event in events:
+            if trip in event["trips"] and not event["expired"]:
+                self._send_notice(self.store.notice(event["id"]), chat, event["trips"], events)
+
+    def _told(self, chat, trip):
+        """The notices that the message before leaving already told count as received: they are not repeated, and
+        if one of them was a mistake the correction also arrives."""
+        for event in board(self.store, self.trips, self.clock.now())["events"]:
+            if trip in event["trips"] and self.store.claim_delivery(event["id"], chat):
+                self.store.delivery_result(event["id"], chat, "sent")
 
     def _report(self, chat, screen, trip, kind=None, stop=None, *_):
         """Three taps: trip, what is happening, nearest town."""
@@ -322,6 +335,7 @@ class Bot:
                         "No lo tomes como buena señal: revisa la página o pregunta a Protección Civil.", None)
             try:
                 self._say(departure["chat"], *note)
+                self._told(departure["chat"], departure["trip"])
             except telegram.TelegramError as error:
                 if error.code == 403:
                     self.store.forget(departure["chat"])
