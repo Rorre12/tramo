@@ -3,16 +3,13 @@
 Usage: python scripts/build_state.py RNC.gpkg
 
 A trip is a list of sections, and trips share them: a notice on one section
-reaches exactly the trips that use it. Two more things are worked out here, so
-that the server does not need the road network:
-
-- for each section of the usual way, the best way that avoids it;
-- for each section, who has no other road if it is cut (the "bridges" of the
-  network, in the sense of graph theory).
+reaches exactly the trips that use it. For each section of the usual way, the
+best way that avoids it is worked out here too, so that the server does not need
+the road network.
 
 Roads: INEGI, Red Nacional de Caminos 2026. People: INEGI, Census 2020.
 Regions: CEIEG Chiapas, 2025.
-Writes data/state.json; run add_state_context.py afterwards.
+Writes data/state.json; run add_state_context.py and build_reach.py afterwards.
 """
 import heapq
 import json
@@ -121,7 +118,8 @@ class Roads:
         self.minutes = self.metres / 1000 / speed * 60
         self.cost = self.minutes * [UNPAVED if u else UNNUMBERED if k in OPEN_ROAD and not c[0] else 1
                                     for u, k, c in zip(self.unpaved, self.kind, self.code)]
-        self.index = {r[12]: s for s, r in enumerate(found)}
+        self.id = [r[12] for r in found]
+        self.index = {red: s for s, red in enumerate(self.id)}
         self.at = {}
         for (a, b), first, last in zip(self.ends, shapely.get_coordinates(shapely.get_point(self.lines, 0)),
                                        shapely.get_coordinates(shapely.get_point(self.lines, -1))):
@@ -216,78 +214,6 @@ class Roads:
         return [step for way in reversed(steps) for step in way]
 
 
-def bridges(roads, root, usable):
-    """Segments whose loss leaves a part of the network without any road to `root`.
-
-    Tarjan's algorithm, without recursion. Returns the order in which each node was
-    first seen and, for each bridge, the first and last order of what lies beyond it.
-    """
-    links = defaultdict(list)
-    for s, (a, b) in enumerate(roads.ends):
-        if usable[s] and a != b:
-            links[a].append((b, s))
-            links[b].append((a, s))
-    seen, low, found, stack = {root: 0}, {root: 0}, {}, [(root, None, iter(links[root]))]
-    while stack:
-        node, by, rest = stack[-1]
-        for other, s in rest:
-            if s == by:
-                continue
-            if other in seen:
-                low[node] = min(low[node], seen[other])
-            else:
-                seen[other] = low[other] = len(seen)
-                stack.append((other, s, iter(links[other])))
-                break
-        else:
-            stack.pop()
-            if stack:
-                above = stack[-1][0]
-                low[above] = min(low[above], low[node])
-                if low[node] > seen[above]:
-                    found[by] = (seen[node], len(seen) - 1)
-    return seen, found
-
-
-class Beyond:
-    """Who would be left without a road, for any cut segment."""
-
-    def __init__(self, roads, root, usable, towns):
-        seen, self.bridges = bridges(roads, root, usable)
-        self.towns, first, last = [], [], []
-        for t in towns:
-            orders = [seen[n] for s in t["segments"] if usable[s] for n in roads.ends[s] if n in seen]
-            if t["people"] and orders:
-                self.towns.append(t)
-                first.append(min(orders))
-                last.append(max(orders))
-        self.first, self.last = np.array(first), np.array(last)
-        self.people = np.array([t["people"] for t in self.towns])
-
-    def of(self, s):
-        if s not in self.bridges:
-            return None
-        start, end = self.bridges[s]
-        inside = np.flatnonzero((self.first >= start) & (self.last <= end))
-        if not len(inside):
-            return None
-        top = sorted(inside, key=lambda i: -self.people[i])[:3]
-        return int(self.people[inside].sum()), len(inside), tuple(self.towns[i]["called"] for i in top)
-
-
-def cuts_of(piece, roads, beyond):
-    """[[from metre, to metre, people, places, [names]], ...] along a section."""
-    out, m = [], 0
-    for s, _ in piece:
-        lost, end = beyond.of(s), m + roads.metres[s]
-        if lost and out and out[-1][2:4] == [lost[0], lost[1]] and m - out[-1][1] < 1:
-            out[-1][1] = round(end)
-        elif lost:
-            out.append([round(m), round(end), lost[0], lost[1], list(lost[2])])
-        m = end
-    return out
-
-
 def split(roads, ways, keep):
     """Cut the ways into sections: at junctions of the ways, places and changes of road."""
     touching = defaultdict(set)
@@ -380,7 +306,6 @@ def main():
     origin = roads.nearest(np.array(to_m(*TUXTLA)))
     town["071010001"]["called"] = "Tuxtla"
     region = {m: name for name, members in REGIONS.items() for m in members}
-    by_loc = {t["loc"]: t for t in towns}
     places = []
     for m in sorted(region):
         if m == 101:
@@ -432,14 +357,9 @@ def main():
     print(f"{len(every)} ways, {len(sections)} sections, "
           f"{sum(roads.metres[s] for piece in sections for s, _ in piece) / 1000:.0f} km, {time.time() - began:.0f} s")
 
-    for loc, red in db.execute("SELECT ID_LOC, ID_RED FROM tred_localidad"):
-        if loc in by_loc and red in roads.index:
-            by_loc[loc]["segments"].append(roads.index[red])
-    whole = Beyond(roads, origin, [True] * len(roads.ends), towns)
-    paved = Beyond(roads, origin, [not u for u in roads.unpaved], towns)
-    print(f"{len(whole.bridges)} segments without another road, {len(paved.bridges)} without another paved one, "
-          f"{time.time() - began:.0f} s")
-    save(db, roads, places, sections, towns, whole, paved)
+    ids = save(db, roads, places, sections, towns)
+    Path(sys.argv[1]).with_name("sections.json").write_text(json.dumps(  # for build_reach.py
+        {name: [roads.id[s] for s, _ in piece] for name, piece in zip(ids, sections)}), encoding="utf-8")
     print(f"{OUT.stat().st_size / 1e6:.1f} MB, {time.time() - began:.0f} s")
 
 
@@ -461,7 +381,7 @@ def few(roads, sections, detours):
     return sorted(chosen, key=minutes)
 
 
-def save(db, roads, places, sections, towns, whole, paved):
+def save(db, roads, places, sections, towns):
     found = rows(db, "poste_de_referencia", "t.geom, t.KM")
     kms = [int(re.match(r"\d+", str(km))[0]) if re.match(r"\d+", str(km)) else None for _, km in found]
     posts = shapely.points(points([b for b, _ in found]))
@@ -529,7 +449,6 @@ def save(db, roads, places, sections, towns, whole, paved):
             "towns": sorted(({"id": t["id"], "name": t["called"], "people": t["people"], "seat": t["seat"],
                               "m": round(line.project(shapely.Point(t["xy"]))),
                               "off": round(line.distance(shapely.Point(t["xy"])))} for t in near), key=lambda t: t["m"]),
-            "alone": cuts_of(piece, roads, whole), "alone_paved": cuts_of(piece, roads, paved),
             "line": [[round(x, 5), round(y, 5)] for x, y in zip(lon, lat)],
         })
     listed = []
@@ -543,6 +462,7 @@ def save(db, roads, places, sections, towns, whole, paved):
     OUT.write_text(json.dumps({"source": "INEGI, Red Nacional de Caminos 2026", "places": listed,
                                "sections": {s["id"]: s for s in out}}, ensure_ascii=False, separators=(",", ":")),
                    encoding="utf-8")
+    return [s["id"] for s in out]
 
 
 if __name__ == "__main__":

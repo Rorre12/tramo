@@ -44,6 +44,18 @@ class Road:
         t = min(1, (at - self._at[i]) / length) if length else 0
         return [round(a[0] + (b[0] - a[0]) * t, 6), round(a[1] + (b[1] - a[1]) * t, 6)]
 
+    def nearest(self, lon, lat):
+        """(metres along the road, metres away) of its closest point."""
+        wide, best = math.cos(math.radians(lat)), (0, float("inf"))
+        for i, (a, b) in enumerate(zip(self.line, self.line[1:])):
+            x, y, dx, dy = (lon - a[0]) * wide, lat - a[1], (b[0] - a[0]) * wide, b[1] - a[1]
+            length = dx * dx + dy * dy
+            t = min(1, max(0, (x * dx + y * dy) / length)) if length else 0
+            off = math.hypot(x - t * dx, y - t * dy)
+            if off < best[1]:
+                best = (self._at[i] + t * (self._at[i + 1] - self._at[i])) / self._scale, off
+        return best[0], math.radians(best[1]) * 6371008.8
+
     def stretch(self, start_m, end_m):
         """The line between two distances along the road."""
         start, end = sorted((start_m, end_m))

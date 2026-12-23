@@ -15,14 +15,16 @@ from functools import lru_cache
 from tramo.config import ROOT
 from tramo.kilometre import Road, find_kms
 from tramo.mountains import Mountains
+from tramo.reach import Reach
 
 RELIEF = 160          # steps of the relief of a trip
 SMALL_RELIEF = 32     # steps of the one in the list of places
 AROUND_M = 500        # road shown at each side of a notice about one point
 REALLY_OTHER = .7     # another way is offered if it shares less than this with the usual one
 GAP_MIN = 15          # between two towns of a way, unless they are municipal seats
-MANY = 1000           # people without another road, to show it on the map of the state
+WEAK = 15000, 5000, 1000  # people left far if a road closes there: three widths on the map of the state
 NEAR_DEG = .04        # about 4 km: closer than this, a way "goes through" a town
+TOUCH_M = 3000        # further than this from a road, nobody is pointing at it
 
 
 class UnknownPlace(ValueError):
@@ -44,7 +46,7 @@ def both(a, b):
 class Trips:
     def __init__(self, path=ROOT / "data" / "state.json"):
         data = json.loads(path.read_text(encoding="utf-8"))
-        self.mountains = Mountains(path.with_name("heights.json"))
+        self.mountains, self.reach = Mountains(path.with_name("heights.json")), Reach(path.with_name("reach.json"))
         self.municipalities = json.loads(path.with_name("municipalities.json").read_text(encoding="utf-8"))
         self.all, self.sections, self.credits = data["places"], data["sections"], data["credits"]
         self.by_id = {p["id"]: p for p in self.all}
@@ -78,9 +80,9 @@ class Trips:
 
     @lru_cache(maxsize=2000)
     def route(self, place_id, steps):
-        """A way to a place as the page shows it: length, time, towns, relief and weak points."""
+        """A way to a place as the page shows it: length, time, towns, relief and risk points."""
         place, metres, minutes = self.by_id[place_id], 0, 0
-        line, relief, towns, floods, alone, parts = [], [], {}, {}, [], []
+        line, relief, towns, floods, slides, parts = [], [], {}, {}, [], []
         toll = dirt = 0
         for step in steps:
             s, back = self.sections[step.lstrip("-")], step[0] == "-"
@@ -88,6 +90,12 @@ class Trips:
 
             def along(m):
                 return metres + (length - m if back else m)
+
+            def risk(point):
+                """Where it is on the way, when you pass and whose forecast it has."""
+                at, (lon, lat) = along(point["m"]), road.point_at(point["m"])
+                return {"km": round(at / 1000, 1), "minutes": round(minutes + s["minutes"] * (at - metres) / length),
+                        "lon": lon, "lat": lat, "forecast": self._forecast.get(point["in"], point["in"])}
 
             line += (s["line"][::-1] if back else s["line"])[bool(line):]
             heights = s["z"][::-1] if back else s["z"]
@@ -99,14 +107,8 @@ class Trips:
                     towns[t["id"]] = {**t, "at": at, "minutes": minutes + s["minutes"] * (at - metres) / length,
                                       "lon": lon, "lat": lat}
             for f in s["floods"]:
-                lon, lat = road.point_at(f["m"])
-                floods.setdefault((f["name"], f["water"]), {
-                    "name": f["name"], "water": f["water"], "km": round(along(f["m"]) / 1000, 1), "lon": lon, "lat": lat})
-            for kind in ("alone", "alone_paved"):
-                for start, end, people, places, names in s[kind]:
-                    a, b = sorted((along(start), along(end)))
-                    alone.append({"km_from": round(a / 1000, 1), "km_to": round(b / 1000, 1), "people": people,
-                                  "places": places, "names": names, "paved": kind == "alone_paved"})
+                floods.setdefault((f["name"], f["water"]), {"name": f["name"], "water": f["water"], **risk(f)})
+            slides += [risk(point) for point in s["slides"]]
             if not s["minor"]:
                 parts.append({"id": s["id"], "name": s["name"], "km": round(metres / 1000, 1), "toll": s["toll"]})
             metres, minutes = metres + length, minutes + s["minutes"]
@@ -115,7 +117,8 @@ class Trips:
                 "toll_km": round(toll / 1000), "dirt_km": round(dirt / 1000), "line": line,
                 "stops": self._stops(place, towns, line, metres, minutes), "relief": resample(relief, RELIEF),
                 "mountains": self.mountains.beside(Road(line, metres)),
-                "floods": sorted(floods.values(), key=lambda f: f["km"]), "alone": alone, "parts": parts}
+                "floods": sorted(floods.values(), key=lambda f: f["km"]), "slides": sorted(slides, key=lambda s: s["km"]),
+                "parts": parts}
 
     def _stops(self, place, towns, line, metres, minutes):
         """The towns that mark a way: the municipal seats and, in the gaps between them, the largest ones."""
@@ -191,6 +194,19 @@ class Trips:
         found = set().union(*(self._users[s] for s in sections))
         return [p["id"] for p in self.all if p["id"] in found]
 
+    def without(self, sections):
+        """The trips that go through some sections and how many more minutes they take without them, or None
+        if no other road here gets there. The ones that lose more go first."""
+        def minutes(steps):
+            return round(sum(self.sections[s.lstrip("-")]["minutes"] for s in steps))
+
+        found = []
+        for place in self.crossing(sections):
+            other = self.detour(place, sections)
+            found.append({"id": place, "name": self.by_id[place]["name"],
+                          "more_minutes": other and minutes(other) - minutes(self.by_id[place]["routes"][0])})
+        return sorted(found, key=lambda f: (f["more_minutes"] is not None, -(f["more_minutes"] or 0)))
+
     @lru_cache(maxsize=1)
     def index(self):
         """What the list of places needs to know, and nothing else."""
@@ -205,22 +221,29 @@ class Trips:
 
     @lru_cache(maxsize=1)
     def network(self):
-        """For the map of the state: every road of the usual trips as a thin line, where the
-        Atlas says that they flood and where they are the only road for many people."""
-        floods, alone = {}, []
+        """For the map of the state: every road of the usual trips as a thin line, where the Atlas says
+        that they flood or that the hill falls, and where a closure leaves many people far."""
+        floods, slides, weak = {}, [], []
         for key in self._users:
             section, road = self.sections[key], self.roads[key]
             for f in section["floods"]:
                 point = road.point_at(f["m"])
                 floods.setdefault((f["name"], f["water"], *(round(v, 2) for v in point)),
                                   {"name": f["name"], "water": f["water"], "point": point})
-            alone += [{"line": thin(road.stretch(a, b)), "people": people, "places": places, "names": names,
-                       "paved": kind == "alone_paved"}
-                      for kind in ("alone_paved", "alone") for a, b, people, places, names in section[kind]
-                      if people >= MANY]
+            slides += [road.point_at(point["m"]) for point in section["slides"]]
+        for section, start, end, people in self.reach.weak:
+            level = next(i for i, least in enumerate(WEAK) if people >= least)
+            if section not in self._users:
+                continue
+            if weak and weak[-1][0] == section and weak[-1][2:] == [start, level]:  # the same width goes on
+                weak[-1][2] = end
+            else:
+                weak.append([section, start, end, level])
         return {"sections": [{"id": s, "toll": self.sections[s]["toll"], "trips": len(users),
                               "line": thin(self.sections[s]["line"])} for s, users in self._users.items()],
-                "floods": list(floods.values()), "alone": sorted(alone, key=lambda a: a["people"])}
+                "floods": list(floods.values()), "slides": slides,
+                "weak": [{"people": WEAK[level], "line": thin(self.roads[section].stretch(start, end))}
+                         for section, start, end, level in sorted(weak, key=lambda w: -w[3])]}
 
     # Search
 
@@ -331,20 +354,31 @@ class Trips:
         return sorted({t["name"]: (self.roads[s].km_at(t["m"]), t["name"]) for s in self.highways.get(highway, ())
                        for t in self.sections[s]["towns"] if t["seat"]}.values())
 
-    def cut_off(self, pieces):
-        """Who has no other road if these pieces are closed, or None."""
-        worst = None
-        for section, start, end, _ in pieces:
-            for kind in ("alone_paved", "alone"):
-                for a, b, people, places, names in self.sections[section][kind]:
-                    if a <= end and start <= b and (not worst or people >= worst["people"]):
-                        worst = {"people": people, "places": places, "names": names, "paved": kind == "alone_paved"}
-        return worst
+    def nearest(self, lon, lat):
+        """The road of the network that is closest to a point: (section, metre), or None if there is none near."""
+        wide, best = TOUCH_M / 111000, (TOUCH_M, None)
+        for section, (west, south, east, north) in self._boxes().items():
+            if west - wide <= lon <= east + wide and south - wide <= lat <= north + wide:
+                metre, away = self.roads[section].nearest(lon, lat)
+                best = min(best, (away, (section, metre)), key=lambda b: b[0])
+        return best[1]
+
+    @lru_cache(maxsize=1)
+    def _boxes(self):
+        return {key: (*map(min, zip(*s["line"])), *map(max, zip(*s["line"]))) for key, s in self.sections.items()}
+
+    def at(self, section, metre):
+        """A point of a road and how people would call it: by its kilometre, if there are posts."""
+        road, where = self.roads[section], self.sections[section]["name"]
+        if road.span:
+            where = self.where(section, min(max(round(road.km_at(metre), 1), road.span[0]), road.span[1]))
+        return {"where": where, "point": road.point_at(metre)}
 
     @lru_cache(maxsize=1)
     def forecast_codes(self):
         """Municipalities whose weather matters to some way."""
-        return {stop["forecast"] for p in self.all for steps in p["routes"] for stop in self.route(p["id"], steps)["stops"]}
+        return {point["forecast"] for p in self.all for steps in p["routes"] for way in [self.route(p["id"], steps)]
+                for kind in ("stops", "floods", "slides") for point in way[kind]}
 
     def find(self, place_id, text):
         """Every point of a trip where the kilometre in a text can be."""

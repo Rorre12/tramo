@@ -99,19 +99,24 @@ def board(store, trips, now):
         if over and shown["expired"]:
             continue
         try:
-            pieces = trips.cover(*spot(latest))
+            pieces, far = trips.cover(*spot(latest)), None
         except UnknownPlace:  # the road data was rebuilt while this notice was alive
             log.error("notice %s is on a road that no longer exists: %s", latest["id"], latest["section"])
             continue
+        if latest["status"] == "closed":
+            far = trips.reach.after(pieces)
         events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
                        "trips": trips.crossing(s for s, *_ in pieces), **trips.place(*spot(latest)),
-                       "cut_off": trips.cut_off(pieces) if latest["status"] == "closed" else None,
+                       "reach": far and {k: v for k, v in far.items() if k != "points"},
                        "history": [public(n, trips, now) for n in history[1:]]})
     states = {}
     for trip in {t for e in events for t in e["trips"]}:
         states[trip] = worst_of(trips.by_id[trip]["routes"][0], events)
         states[trip]["detour"] = detour(trips, trip, events)
-    return {"events": events, "trips": states, "reports": reports.on_screen(store, trips, now)}
+    # Two closures at the same time can leave far who neither of them leaves alone.
+    shut = [piece for e in events if e["state"] == "closed" for piece in trips.cover(*spot(e))]
+    return {"events": events, "trips": states, "reach": trips.reach.after(shut) if shut else None,
+            "reports": reports.on_screen(store, trips, now)}
 
 
 def closed(events):

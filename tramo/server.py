@@ -10,7 +10,7 @@ import threading
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,7 +23,7 @@ from tramo.notices import SOURCES, STATUSES, Rejected, board, check, closed, pub
 from tramo.readers import Readers
 from tramo.sky import GIBS, Sky
 from tramo.store import Store
-from tramo.trips import Trips
+from tramo.trips import Trips, UnknownPlace
 from tramo.weather import along, current_front, everywhere
 
 WEB = ROOT / "web"
@@ -124,6 +124,29 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """Their simplified limits, to paint the rain of each one on the map."""
         response.headers["Cache-Control"] = "max-age=300"
         return trips.municipalities
+
+    @app.get("/api/closure")
+    def get_closure(response: Response, road: str = Query("", max_length=80),
+                    km_from: float | None = Query(None, ge=0, le=2000), km_to: float | None = Query(None, ge=0, le=2000),
+                    lon: float | None = Query(None, ge=-95, le=-90), lat: float | None = Query(None, ge=14, le=19)):
+        """What would change if a road closed: the trips that need another way and the towns left far.
+
+        Say where with a road and its kilometres, as in a notice, or with a point of the map. It is a
+        calculation for any day: it does not say how the road is now.
+        """
+        try:
+            if lon is not None and lat is not None:
+                found = trips.nearest(lon, lat)
+                if not found:
+                    raise UnknownPlace("Ahí no pasa ninguno de los caminos que conocemos.")
+                pieces, place = [(*found, found[1])], trips.at(*found)
+            else:
+                pieces = trips.cover(road, km_from, km_to)
+                place = {"where": trips.where(road, km_from, km_to), "point": trips.place(road, km_from, km_to)["point"]}
+        except UnknownPlace as error:
+            raise HTTPException(404, str(error)) from None
+        response.headers["Cache-Control"] = "max-age=300"
+        return {**place, "trips": trips.without([s for s, *_ in pieces]), "reach": trips.reach.after(pieces)}
 
     # What changes with the hour
 

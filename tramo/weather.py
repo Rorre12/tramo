@@ -1,5 +1,6 @@
 """Weather along a trip. It is context: it never changes the state of a road."""
 from bisect import bisect_right
+from itertools import groupby
 
 from tramo.config import local
 
@@ -7,6 +8,7 @@ HOUR = 3600
 AHEAD = 72                 # departures offered, in hours: enough to see a front coming
 DAYLIGHT = range(5, 18)    # suggested departures; the others are only shown
 FRONT_LASTS = 36 * HOUR    # the SMN issues this notice twice a day
+MODERATE, HEAVY = 2.5, 10  # millimetres in an hour, for the World Meteorological Organization
 
 
 def hour_at(hours, moment):
@@ -37,6 +39,30 @@ def departures(way, forecast, now):
             found.append({"at": start, "arrive": leaving + way["minutes"] * 60,
                           "rain_chance": chance, "rain_mm": mm, "worst": name if mm or chance else None})
     return found
+
+
+def wet_points(way, forecast, leaving):
+    """The landslide zones and the flood points where the SMN expects moderate or heavy rain at the hour
+    you pass, together when they are near the same town.
+
+    Two facts of two sources side by side, not a probability that the hill falls. An empty list does not
+    say that it is safe: it says that this rain is not in the forecast.
+    """
+    def near(point):
+        return min(way["stops"], key=lambda s: abs(s["km"] - point["km"]))["name"]
+
+    found = []
+    for kind in ("slides", "floods"):
+        for name, points in groupby(way[kind], near):
+            met = []
+            for point in points:
+                at = leaving + point["minutes"] * 60
+                hour = hour_at(forecast.get(point["forecast"], []), at)
+                if hour and hour["rain_mm"] >= MODERATE:
+                    met.append((hour["rain_mm"], at))
+            if met:
+                found.append({"kind": kind, "near": name, "points": len(met), "at": met[0][1], "rain_mm": max(met)[0]})
+    return sorted(found, key=lambda f: f["at"])
 
 
 def by_day(options):
@@ -73,11 +99,13 @@ def hourly(hours, now, *fields):
 
 
 def along(way, forecast, now):
-    """What the page shows for one way to a place."""
-    options = departures(way, forecast, now)
+    """What the page shows for one way to a place: the weather of its towns, and the rain of the
+    municipalities where its risk points are."""
+    options, risky = departures(way, forecast, now), {p["forecast"] for kind in ("slides", "floods") for p in way[kind]}
     return {"from": now - now % HOUR, "departures": options, "days": by_day(options), "stops": [
         hourly(forecast.get(s["forecast"], []), now, "rain_chance", "rain_mm", "temp", "sky", "wind", "wind_from", "humidity")
-        for s in way["stops"]]}
+        for s in way["stops"]],
+        "risky": {code: hourly(forecast.get(code, []), now, "rain_mm")["rain_mm"] for code in sorted(risky)}}
 
 
 def everywhere(trips, forecast, now, closed=frozenset()):

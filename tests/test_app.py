@@ -1,5 +1,8 @@
 """From the editor's form to the map and to Telegram."""
+import base64
 import unittest
+import zlib
+from array import array
 from datetime import datetime
 
 from fastapi.testclient import TestClient
@@ -7,15 +10,16 @@ from fastapi.testclient import TestClient
 from tramo import replay, reports, sources
 from tramo.bot import Bot
 from tramo.config import CHIAPAS, Clock
-from tramo.kilometre import metres_between
+from tramo.kilometre import Road, metres_between
 from tramo.notices import HOUR, UNCONFIRMED_FOR, Rejected, board, check
+from tramo.reach import Net
 from tramo.readers import Readers
 from tramo.server import create_app
 from tramo.sky import Sky, parse_times
 from tramo.store import Store
 from tramo.telegram import TelegramError
 from tramo.trips import Trips, UnknownPlace, both
-from tramo.weather import along, by_day, current_front, departures, everywhere
+from tramo.weather import along, by_day, current_front, departures, everywhere, wet_points
 
 TRIPS = Trips()
 ROAD = replay.ROAD  # federal highway 195
@@ -139,13 +143,64 @@ class OtherWays(unittest.TestCase):
         last = [s.lstrip("-") for s in TRIPS.by_id["union-juarez"]["routes"][0]]
         self.assertIsNone(TRIPS.detour("union-juarez", last))
 
-    def test_who_is_cut_off(self):
-        # The only road to Unión Juárez climbs the Tacaná volcano.
-        road = next(s for s in TRIPS.by_id["union-juarez"]["routes"][0][::-1] if TRIPS.sections[s.lstrip("-")]["alone"])
-        lost = TRIPS.cut_off(TRIPS.cover(road.lstrip("-")))
-        self.assertGreater(lost["people"], 5000)
-        self.assertFalse(lost["paved"])
-        self.assertIsNone(TRIPS.cut_off(TRIPS.cover(ROAD, 86.4)))  # around Pichucalco there are others
+    def test_how_much_longer_every_trip_takes(self):
+        found = TRIPS.without([TRIPS.by_id["union-juarez"]["routes"][0][0].lstrip("-")])
+        self.assertGreater(len(found), 5)
+        more = [f["more_minutes"] for f in found if f["more_minutes"] is not None]
+        self.assertEqual(more, sorted(more, reverse=True))
+        last = TRIPS.without([TRIPS.by_id["union-juarez"]["routes"][0][-1].lstrip("-")])
+        self.assertEqual(last, [{"id": "union-juarez", "name": "Unión Juárez", "more_minutes": None}])
+
+
+def packed(kind, rows):
+    return base64.b64encode(zlib.compress(array(kind, [v for column in zip(*rows) for v in column]).tobytes())).decode()
+
+
+class WhoIsLeftFar(unittest.TestCase):
+    """A town (0) and a village (2), with a quick road through 1 and a slow one through 3."""
+
+    NET = Net({"nodes": 4, "links": packed("i", [(0, 1, 1000, 7, 0, 5000), (1, 2, 1000, 7, 5000, 9000),
+                                                 (0, 3, 3000, 8, 0, 9000), (3, 2, 1000, -1, 0, 0)]),
+               "doors": packed("i", [(2, 100)]), "count": packed("B", [(1,)]), "towns": [[0]]})
+
+    def after(self, *pieces):
+        return self.NET.without(self.NET.closed(pieces))
+
+    def test_the_other_road_or_none(self):
+        self.assertEqual(self.NET.usual(0), (21, 0))
+        self.assertEqual(self.after((7, 6000, 6000)), {0: (41, 0)})
+        self.assertEqual(self.after((7, 0, 9000), (8, 100, 200)), {0: None})
+        self.assertEqual(self.after((8, 100, 200)), {})  # nobody was using it
+
+    def test_a_street_beside_the_road_counts_as_the_road(self):
+        self.assertEqual(self.after((7, 9200, 9200)), {0: (41, 0)})
+        self.assertEqual(self.after((7, 9400, 9400)), {})
+
+    def test_the_closure_of_8_december(self):
+        far = TRIPS.reach.after(TRIPS.cover(ROAD, 86.4))
+        self.assertEqual((far["paved"], far["any"]), ({"people": 12138, "places": 13}, {"people": 0, "places": 0}))
+        self.assertEqual(far["towns"][0], {"name": "Ixtacomitán", "people": 5309, "town": "Pichucalco", "before": 11,
+                                           "after": 34, "after_town": "Teapa", "dirt": 22})
+        self.assertEqual(len(far["points"]), 13)
+        self.assertIsNone(TRIPS.reach.after(TRIPS.cover(ROAD, 94)))  # there are more roads around Ixtacomitán
+
+    def test_two_closures_leave_far_at_least_the_ones_of_each(self):
+        one, two = TRIPS.cover(ROAD, 86.4), TRIPS.cover(ROAD, 150)
+        apart = [TRIPS.reach.after(pieces)["paved"]["people"] for pieces in (one, two)]
+        self.assertGreater(TRIPS.reach.after(one + two)["paved"]["people"], max(apart))
+        self.assertEqual(TRIPS.reach.after(one + two), TRIPS.reach.after(two + one))
+
+    def test_a_town_with_one_road(self):  # Unión Juárez, on the Tacaná volcano
+        far = TRIPS.reach.after(TRIPS.cover(TRIPS.by_id["union-juarez"]["routes"][0][-1].lstrip("-")))
+        town = next(t for t in far["towns"] if t["name"] == "Unión Juárez")
+        self.assertEqual((town["after"], town["dirt"]), (None, None))
+        self.assertIn("Unión Juárez", far["alone"]["names"])
+        self.assertGreaterEqual(far["any"]["people"], far["alone"]["people"])
+
+    def test_the_roads_of_the_calculation_are_the_ones_of_the_trips(self):
+        self.assertEqual(TRIPS.reach.sections, list(TRIPS.sections))
+        for section, start, end, people in TRIPS.reach.weak:
+            self.assertTrue(0 <= start < end <= TRIPS.sections[section]["metres"] + 1 and people >= 1000)
 
 
 class Search(unittest.TestCase):
@@ -433,6 +488,21 @@ class Reading(unittest.TestCase):
         self.assertTrue(all(s["error"] for s in readers.status.values()))
 
 
+class PointsOfTheMap(unittest.TestCase):
+    def test_the_nearest_point_of_a_line(self):
+        road = Road([[-93, 17], [-93, 17.1], [-92.9, 17.1]], 21750)
+        metre, away = road.nearest(-93.001, 17.05)
+        self.assertAlmostEqual(metre, road.metres * .05 / (.1 + .1 * .9558), delta=20)
+        self.assertAlmostEqual(away, 106, delta=2)
+        self.assertEqual(road.nearest(-93, 16.9)[0], 0)
+
+    def test_the_road_under_the_finger(self):
+        point = TRIPS.place(ROAD, 86.4)["point"]
+        section, metre = TRIPS.nearest(*point)
+        self.assertEqual(TRIPS.at(section, metre)["where"], TRIPS.where(ROAD, 86.4))
+        self.assertIsNone(TRIPS.nearest(-91, 16.9))  # the jungle
+
+
 class Weather(unittest.TestCase):
     TRIP = TRIPS.usual("pichucalco")
     HERE = "07068"  # Pichucalco
@@ -478,6 +548,21 @@ class Weather(unittest.TestCase):
         shown = along(self.TRIP, self.forecast(lambda t, h: h, hours=30), self.MIDNIGHT + 600)
         self.assertEqual(len(shown["stops"]), len(self.TRIP["stops"]))
         self.assertEqual(shown["stops"][0]["rain_chance"][:3] + shown["stops"][0]["rain_chance"][30:32], [0, 1, 2, None, None])
+
+    def test_rain_over_the_hills_that_fall_at_the_hour_you_pass(self):
+        way = TRIPS.usual("palenque")
+        self.assertGreater(len(way["slides"]), 20)
+        code = way["slides"][-1]["forecast"]
+        hour = int((way["slides"][-1]["minutes"] * 60 + 8 * HOUR) // HOUR)  # leaving at 8
+        wet = self.forecast(lambda t, h: 120 if (t, h) == (code, hour) else 20)
+        found = wet_points(way, wet, self.MIDNIGHT + 8 * HOUR)
+        self.assertIn(("slides", 12), {(f["kind"], f["rain_mm"]) for f in found})
+        self.assertLessEqual(sum(f["points"] for f in found if f["kind"] == "slides"), len(way["slides"]))
+        self.assertEqual(wet_points(way, wet, self.MIDNIGHT + 20 * HOUR), [])  # 2 mm are not enough
+        self.assertEqual(wet_points(way, {}, self.MIDNIGHT), [])
+        shown = along(way, wet, self.MIDNIGHT)["risky"]
+        self.assertEqual(shown[code][hour], 12)
+        self.assertTrue({p["forecast"] for kind in ("slides", "floods") for p in way[kind]} == set(shown) <= TRIPS.forecast_codes())
 
     def test_the_rain_of_the_whole_state(self):
         rain = everywhere(TRIPS, self.forecast(lambda t, h: 90 if (t, h) == (self.HERE, 12) else 0), self.MIDNIGHT)
@@ -540,6 +625,22 @@ class WholeJourney(unittest.TestCase):
     def state(self):
         return self.web.get("/api/board").json()["trips"].get("pichucalco", {"state": "none"})["state"]
 
+    def test_who_is_left_far(self):
+        self.web.post("/api/login", json={"password": "secreta"})
+        self.assertIsNone(self.web.get("/api/board").json()["reach"])
+        self.publish_first_draft()
+        shown = self.web.get("/api/board").json()
+        self.assertEqual(shown["events"][0]["reach"]["paved"]["places"], 13)
+        self.assertNotIn("points", shown["events"][0]["reach"])
+        self.assertEqual(len(shown["reach"]["points"]), 13)
+        asked = self.web.get("/api/closure", params={"road": ROAD, "km_from": 86.4}).json()
+        self.assertEqual(asked["reach"], shown["reach"])
+        self.assertEqual([t["id"] for t in asked["trips"]], ["pichucalco"])
+        lon, lat = asked["point"]
+        self.assertEqual(self.web.get("/api/closure", params={"lon": lon, "lat": lat}).json()["reach"], shown["reach"])
+        for where in ({}, {"road": "luna"}, {"road": ROAD}, {"lon": -91, "lat": 16.9}):
+            self.assertEqual(self.web.get("/api/closure", params=where).status_code, 404)
+
     def test_closed_then_one_lane(self):
         self.assertEqual(self.web.post("/api/login", json={"password": "secreta"}).status_code, 200)
         self.assertEqual(self.state(), "none")
@@ -583,8 +684,9 @@ class WholeJourney(unittest.TestCase):
         network = self.web.get("/api/network").json()
         self.assertGreater(len(network["sections"]), 300)
         self.assertTrue(all(f["name"] and len(f["point"]) == 2 for f in network["floods"]))
-        self.assertTrue(all(a["people"] >= 1000 and len(a["line"]) > 1 for a in network["alone"]))
-        self.assertEqual({a["paved"] for a in network["alone"]}, {True, False})
+        self.assertGreater(len(network["slides"]), 200)
+        self.assertEqual({w["people"] for w in network["weak"]}, {1000, 5000, 15000})
+        self.assertTrue(all(len(w["line"]) > 1 for w in network["weak"]))
         self.assertEqual(set(self.web.get("/api/rain").json()["places"]), set(TRIPS.by_id))
         self.web.post("/api/login", json={"password": "secreta"})
         self.assertEqual(len(self.web.get("/api/municipalities").json()["areas"]), 124)
