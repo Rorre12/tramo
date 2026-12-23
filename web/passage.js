@@ -12,7 +12,7 @@ const LAYERS = [
   ['alone', 'no_way', 'Único camino', 'Donde no hay otra carretera pavimentada'],
 ]
 
-export function createPassage({ scene, nodes, store, room, forecast, state, onchange, onplace, onway, onsign, onkm }) {
+export function createPassage({ scene, nodes, store, room, forecast, state, note, onchange, onplace, onway, onsign, onkm }) {
   const { stage, land, box, flip, tools, legend, window: frame } = nodes
   let map = null, loading = null, shown = false, landed = false, whole = false, part = 0, raf = 0, last = 0, wire = null, seen = 0, broken = false
   let on = { rain: true, floods: false, alone: false, ...store.read('layers', {}), clouds: false }, open = false, sky = null, told = false
@@ -122,19 +122,20 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
   function fail() {
     if (!shown) return
     show(false)
-    put(legend, el('b', {}, 'El mapa no pudo abrir aquí')); legend.className = 'legend sorry'; delete legend.dataset.key; setTimeout(() => { legend.classList.remove('sorry') }, 5000)
+    navigator.onLine ? note('El mapa no pudo abrir aquí') : note('Sin conexión: el mapa no pudo abrir', 'offline')
   }
 
   // ---- What is written over the map: which hour it shows, and the layers
 
   function words(now) {
     if (on.clouds || told || !now) return
-    const { board } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = `${/Hoy|Mañana/.test(day) ? day.toLowerCase() : 'el ' + day.toLowerCase()} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + Boolean(now.most) + on.rain
+    const { board, lost } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = `${/Hoy|Mañana/.test(day) ? day.toLowerCase() : 'el ' + day.toLowerCase()} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + (now.most == null ? '?' : now.most > 0) + on.rain + lost
     if (legend.dataset.key === key) return
     legend.dataset.key = key; legend.className = 'legend'
-    if (!on.rain) return put(legend, el('b', {}, text[0].toUpperCase() + text.slice(1)))
+    const old = lost ? el('span', { class: 'lost' }, icon('offline', 15), `Sin conexión, avisos de las ${hour(board.now)}`) : null
+    if (!on.rain) return put(legend, el('b', {}, text[0].toUpperCase() + text.slice(1)), old)
     const level = strength(now.most)
-    put(legend, el('b', {}, `Lluvia ${text}`), now.most ? el('span', { class: 'scale' }, el('i', { class: 'r1' }), 'ligera', el('i', { class: 'r2' }), 'moderada', level > 2 ? [el('i', { class: 'r3' }), 'fuerte'] : null) : el('span', {}, 'Nada en el pronóstico del estado'))
+    put(legend, el('b', {}, `Lluvia ${text}`), now.most ? el('span', { class: 'scale' }, el('i', { class: 'r1' }), 'ligera', el('i', { class: 'r2' }), 'moderada', level > 2 ? [el('i', { class: 'r3' }), 'fuerte'] : null) : el('span', {}, now.most == null ? 'El pronóstico no se pudo leer' : 'Nada en el pronóstico del estado'), old)
   }
   function cloudy(at, i, all) {
     sky = [at, i, all]
@@ -179,16 +180,16 @@ export function createPassage({ scene, nodes, store, room, forecast, state, onch
   new ResizeObserver(() => { box.style.setProperty('--legend', legend.offsetHeight + 'px') }).observe(legend)
   for (const type of ['pointerenter', 'pointerdown', 'focus']) flip.addEventListener(type, () => { import('./map.js').catch(() => {}) }, { once: true })
   addEventListener('popstate', () => {
+    if (history.state?.picker || !state().trip) return
     const wanted = Boolean(history.state?.map)
-    if (wanted === shown || history.state?.picker) return
     history.replaceState(history.state, '', '#' + state().trip.id + (wanted ? '/mapa' : '')) // the destination may have changed since then
-    show(wanted, { history: false })
+    if (wanted !== shown) show(wanted, { history: false })
   })
   frame.addEventListener('pointerdown', () => map?.touch(), { passive: true })
   document.addEventListener('keydown', e => { if (e.key !== 'Escape' || !shown) return; if (open) { open = false; buttons(); tools.querySelector('.round').focus() } else if (told) map.tip(null) })
 
   return {
-    show, face, ahead,
+    show, face, ahead, words: () => { if (map) words(map.label()) },
     get shown() { return shown }, get landed() { return landed }, get map() { return map },
     /** Another way or another place while the map is open. */
     way({ way, trip, board, leaving }) { whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown) map.frame(false, 1200) },

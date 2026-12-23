@@ -115,7 +115,7 @@ function rainField(areas, forecast) {
       much = most ? small.getImageData(0, 0, tiny.width, tiny.height).data : null
       return true
     },
-    get most() { return most },
+    get most() { return forecast() ? most : null }, // null: there is no forecast to read
     /** How hard it rains, from 0 to 1, in a place given in parts of the picture. */
     at(px, py) { if (!much || px < 0 || py < 0 || px >= 1 || py >= 1) return 0; return much[(Math.floor(py * tiny.height) * tiny.width + Math.floor(px * tiny.width)) * 4 + 3] / 255 },
   }

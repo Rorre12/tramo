@@ -33,8 +33,22 @@ const hours = createHours({
   onrest(at) { chosen = at; store.write('hinted', true); say(`${dayWord(at, board.now)}, sales ${dot(hour(hours.leaving))} ${hours.rainWords(hours.option(at))}`) },
 })
 const say = text => { $('spoken').textContent = text }
+let noted = 0, lost = false
+/** What went wrong, for a moment, where one is looking. */
+function note(text, name = 'caution') {
+  clearTimeout(noted)
+  put($('note'), ...text ? [icon(name, 20), el('span', {}, text)] : [])
+  if (text) noted = setTimeout(note, 6000)
+}
+/** Without a connection the notices grow old: it says from when they are, and it keeps saying it. */
+function alone(value = true) {
+  if (value === lost) return
+  lost = value
+  note(lost ? 'Te quedaste sin conexión' : '', 'offline')
+  phrase(); passage.words()
+}
 
-const now = () => ({ way, trip, board, leaving, places })
+const now = () => ({ way, trip, board, leaving, places, lost })
 let settled = 0
 const quiet = ms => { clearTimeout(settled); settled = setTimeout(() => { if (!held) { dragging = false; labels.here(null, false); passage.map?.here(scene.here(), false) } }, ms) }
 
@@ -50,6 +64,10 @@ tab = sheet({
     document.body.style.setProperty('--up', up.toFixed(3))
   },
   onlevel(i) { $('grip').setAttribute('aria-expanded', String(i < 2)); document.body.dataset.level = i; rest() },
+})
+$('body').addEventListener('focusin', e => { // with a keyboard or a screen reader the sheet opens by itself
+  if (wide.matches || tab.level === 0 || !e.target.matches(':focus-visible')) return
+  tab.go(0); requestAnimationFrame(() => e.target.scrollIntoView({ block: 'nearest' }))
 })
 $('grip').addEventListener('click', () => tab.go(tab.level === 0 ? 2 : tab.level - 1))
 /** What nobody sees does not spend battery. */
@@ -74,7 +92,7 @@ function idle() { clearTimeout(waiting); waiting = setTimeout(() => document.hid
 
 const low = () => beside.matches ? 22 : wide.matches ? $('hours').offsetHeight + 34 : $('grip').offsetHeight + $('hours').offsetHeight + 6
 passage = createPassage({
-  scene, store, forecast: () => rain, state: now,
+  scene, store, note, forecast: () => rain, state: now,
   nodes: { window: $('window'), stage: $('scene'), land: $('land'), box: $('map'), tiles: $('tiles'), flip: $('flip'), tools: $('tools'), legend: $('legend') },
   room(whole) { // the free part of the window: signs and names also need theirs
     const box = $('window').getBoundingClientRect(), short = box.height - low() < 450
@@ -151,13 +169,9 @@ function phrase() {
     if (!calm.matches) [...box.children].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 80 * i, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }
   const title = box.querySelector('h2'), line = box.querySelector('p'), tip = box.querySelector('.go')
-  if (worst) {
-    swap(title, worst.where.replace(/^.*?, km/, 'Km'))
-    swap(line, rain + '.')
-  } else {
-    swap(title, rain); title.classList.toggle('long', rain.length > 27)
-    if (!line.textContent) line.textContent = way.kind === 'detour' ? 'Sin avisos en este otro camino, pero no sabemos cómo está hoy.' : 'Sin avisos oficiales. Eso no confirma que esté abierta.'
-  }
+  swap(title, worst ? worst.where.replace(/^.*?, km/, 'Km') : rain); title.classList.toggle('long', !worst && rain.length > 27)
+  swap(line, lost ? `Sin conexión. Esto es de las ${hour(board.now)} y puede haber cambiado.` : worst ? rain + '.' : way.kind === 'detour' ? 'Sin avisos en este otro camino, pero no sabemos cómo está hoy.' : 'Sin avisos oficiales. Eso no confirma que esté abierta.')
+  line.classList.toggle('lost', lost); if (lost && !line.querySelector('svg')) line.prepend(icon('offline', 17))
   better = way.weather.days.map(d => d.best).find(b => b && dayWord(b.at, board.now) === dayWord(chosen, board.now))
   tip.hidden = Boolean(worst) || !better || !option || strength(better.rain_mm) >= strength(option.rain_mm) || better.at < board.now - 3600
   if (!tip.hidden) {
@@ -249,6 +263,9 @@ async function choose(id, options) {
     store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 4))
     take(trip.ways[0], options)
     say(`Tuxtla a ${trip.name}. ${STATE[way.state]}.`)
+  } catch (error) {
+    if (!trip) throw error
+    if (mine === asked) note(`${navigator.onLine ? 'No pudimos abrir' : 'Sin conexión: no pudimos abrir'} el viaje a ${places.find(p => p.id === id)?.name ?? 'ese lugar'}.`, navigator.onLine ? 'caution' : 'offline')
   } finally { if (mine === asked) document.body.classList.remove('busy') }
 }
 function controls() {
@@ -282,12 +299,14 @@ const cross = (stop, signal) => new Promise(done => {
 async function refresh() {
   if (!trip || board.replay) return
   try {
-    const fresh = await api('/board'), same = JSON.stringify([fresh.events, fresh.reports]) === JSON.stringify([board.events, board.reports])
-    board = fresh
+    const fresh = await api('/board')
+    const same = JSON.stringify([fresh.events, fresh.reports]) === JSON.stringify([board.events, board.reports])
+    board = fresh; alone(false)
     same ? hours.tick(fresh.now) : choose(trip.id, { quick: true })
-  } catch { /* the next minute will do */ }
+  } catch { alone() } // and it tries again in a minute
 }
 setInterval(() => { if (!document.hidden) refresh() }, 60000)
+addEventListener('offline', () => { if (board && !board.replay) alone() }); addEventListener('online', refresh)
 
 // ---- Start
 
