@@ -15,6 +15,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.datastructures import MutableHeaders
 
 from tramo import replay as replay_day
 from tramo.bot import Bot
@@ -35,6 +36,31 @@ CSP = (f"default-src 'self'; connect-src 'self' {MAPS}; img-src 'self' data: blo
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
        "worker-src 'self' blob:; frame-ancestors 'none'")
 mimetypes.add_type("text/javascript", ".mjs")  # Windows may not know it
+
+
+class SafeHeaders:
+    """The headers of every answer. It is not a FastAPI middleware because those fail, and fill the log,
+    each time that a phone leaves before its answer arrives."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = Request(scope).url.path if scope["type"] == "http" else ""
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["X-Frame-Options"] = "DENY"
+                headers["Referrer-Policy"] = "no-referrer"
+                if not path.startswith("/docs"):
+                    headers["Content-Security-Policy"] = CSP
+                if path.startswith("/api/") or path in ("/", "/editor"):
+                    headers.setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.app(scope, receive, with_headers if path else send)
 
 
 class NoticeIn(BaseModel):
@@ -60,14 +86,14 @@ class Login(BaseModel):
 
 
 def create_app(store, password, replay=False, bot=None, readers=None, background=True,
-               use_telegram=True, sky=None):
-    trips = Trips()
+               use_telegram=True, sky=None, trips=None):
+    trips = trips or Trips()
     clock = Clock(replay_day.START) if replay else Clock()
     bot = bot or Bot(store, trips, replay)
     bot.clock = clock
     sky = sky or Sky()
     readers = readers or Readers(store, trips, clock)
-    sessions, failures = set(), []
+    sessions, failures, jobs, started = set(), [], {}, clock.now()
     if replay:
         store.clear_notices()
         replay_day.load(store, clock)
@@ -75,10 +101,11 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     @asynccontextmanager
     async def lifespan(_):
         if background:
-            jobs = [bot.run] if use_telegram and setting("TELEGRAM_BOT_TOKEN") else []
-            jobs += [] if replay else [readers.run]
-            for job in jobs:
-                threading.Thread(target=job, daemon=True).start()
+            work = {"bot": bot.run} if use_telegram and setting("TELEGRAM_BOT_TOKEN") else {}
+            work |= {} if replay else {"readers": readers.run}
+            for name, job in work.items():
+                jobs[name] = threading.Thread(target=job, name=name, daemon=True)
+                jobs[name].start()
         yield
         bot.stop()
         readers.stop()
@@ -86,22 +113,11 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     app = FastAPI(title="Tramo", version="0.4", lifespan=lifespan,
                   description="Official road notices for the trips from Tuxtla Gutiérrez to every municipality of Chiapas.")
     app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(SafeHeaders)
 
     def editor(tramo_editor: str = Cookie("")):
         if tramo_editor not in sessions:
             raise HTTPException(401, "Entra con tu contraseña.")
-
-    @app.middleware("http")
-    async def headers(request: Request, call_next):
-        response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        if not request.url.path.startswith("/docs"):
-            response.headers["Content-Security-Policy"] = CSP
-        if request.url.path.startswith("/api/") or request.url.path in ("/", "/editor"):
-            response.headers.setdefault("Cache-Control", "no-store")
-        return response
 
     # Public
 
@@ -154,7 +170,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def get_board():
         """Notices and reports on screen, and the state of the trips that have a notice."""
         now = clock.now()
-        return {"now": now, "replay": replay, "sources": readers.status, "telegram": bot.username,
+        return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
                 "front": current_front(replay_day.front(now) if replay else readers.front, now),
                 **board(store, trips, now)}
 
@@ -199,6 +215,17 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """Satellite pictures of the last hours, for the map."""
         return sky.layer(clock.now())
 
+    @app.head("/api/health", include_in_schema=False)
+    @app.get("/api/health")
+    def get_health(response: Response):
+        """For whoever watches the server: 503 if the database or a thread stopped. A source that does not
+        answer is told here, but it is not a reason to restart Tramo."""
+        parts = {"database": store.ready(), **{name: job.is_alive() for name, job in jobs.items()}}
+        if not all(parts.values()):
+            response.status_code = 503
+        return {"ok": all(parts.values()), "version": app.version, "now": clock.now(), "started_at": started, "parts": parts,
+                "sources": {} if replay else readers.health() if parts["database"] else readers.state()}
+
     # Editor
 
     @app.post("/api/login")
@@ -225,7 +252,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def editor_data():
         return {"drafts": store.open_drafts(), "deliveries": store.delivery_counts(),
                 "sources": {key: name for key, (name, _) in SOURCES.items()}, "statuses": STATUSES,
-                "roads": trips.roads_for_notices(), "bot_error": bot.error}
+                "roads": trips.roads_for_notices(), "bot_error": bot.error, "health": readers.health()}
 
     @app.post("/api/notices", dependencies=[Depends(editor)])
     def publish(form: NoticeIn, tasks: BackgroundTasks):
@@ -264,8 +291,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def check_sources():
         if replay:
             raise HTTPException(409, "En la repetición no se leen las fuentes de hoy.")
-        readers.check(forecast=False)
-        return readers.status
+        readers.check("bulletins", "fronts")
+        return readers.state()
 
     @app.post("/api/replay/advance", dependencies=[Depends(editor)])
     def advance():
@@ -273,10 +300,12 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
             raise HTTPException(409, "Solo funciona en la repetición.")
         return {"advanced": replay_day.advance(store, clock)}
 
+    @app.head("/", include_in_schema=False)
     @app.get("/", include_in_schema=False)
     def home():
         return FileResponse(WEB / "index.html")
 
+    @app.head("/editor", include_in_schema=False)
     @app.get("/editor", include_in_schema=False)
     def editor_page():
         return FileResponse(WEB / "editor.html")

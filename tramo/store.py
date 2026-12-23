@@ -1,4 +1,4 @@
-"""Notices, drafts and subscriptions, in SQLite.
+"""Notices, drafts, subscriptions and what was read, in SQLite.
 
 A notice is never edited: a change in the same event ("closed", then "one lane")
 is a new notice with the same `event`, so the history stays visible.
@@ -6,6 +6,7 @@ is a new notice with the same `event`, so the history stays visible.
 import json
 import sqlite3
 import threading
+import zlib
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notices (
@@ -24,6 +25,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, trip TEXT NOT NULL, stop INTEGER NOT NULL,
     kind TEXT NOT NULL, at REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS kept (name TEXT PRIMARY KEY, read_at REAL NOT NULL, value BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS readings (
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL, at REAL NOT NULL, seconds REAL NOT NULL, error TEXT);
 """
 
 
@@ -79,6 +83,39 @@ class Store:
                               "ORDER BY published_at DESC, id DESC"):
             events.setdefault(row["event"], []).append(row)
         return list(events.values())
+
+    # What was read, so that a restart does not begin from nothing, and how each reading went
+
+    def keep(self, name, read_at, value):
+        self._write("INSERT OR REPLACE INTO kept VALUES (?, ?, ?)", name, read_at,
+                    zlib.compress(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()))
+
+    def kept(self, name):
+        """(when it was read, the value), or (None, None)."""
+        for row in self._read("SELECT read_at, value FROM kept WHERE name = ?", name):
+            return row["read_at"], json.loads(zlib.decompress(row["value"]))
+        return None, None
+
+    def add_reading(self, source, at, seconds, error=None):
+        self._write("INSERT INTO readings (source, at, seconds, error) VALUES (?, ?, ?, ?)", source, at, seconds, error)
+
+    def readings(self, since):
+        """{source: {"readings": how many, "failed": how many, "seconds": the usual time of a good one}}"""
+        return {row["source"]: {"readings": row["n"], "failed": row["failed"], "seconds": row["seconds"] and round(row["seconds"], 1)}
+                for row in self._read("SELECT source, COUNT(*) AS n, SUM(error IS NOT NULL) AS failed, "
+                                      "AVG(CASE WHEN error IS NULL THEN seconds END) AS seconds "
+                                      "FROM readings WHERE at > ? GROUP BY source", since)}
+
+    def drop_readings(self, before):
+        self._write("DELETE FROM readings WHERE at <= ?", before)
+
+    def ready(self):
+        """Whether the database answers and can be written."""
+        try:
+            self._write("DELETE FROM readings WHERE id < 0")
+            return True
+        except sqlite3.Error:
+            return False
 
     # Drafts: what the readers found, waiting for the editor
 

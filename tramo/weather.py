@@ -1,4 +1,5 @@
 """Weather along a trip. It is context: it never changes the state of a road."""
+import re
 from bisect import bisect_right
 from itertools import groupby
 
@@ -9,6 +10,9 @@ AHEAD = 72                 # departures offered, in hours: enough to see a front
 DAYLIGHT = range(5, 18)    # suggested departures; the others are only shown
 FRONT_LASTS = 36 * HOUR    # the SMN issues this notice twice a day
 MODERATE, HEAVY = 2.5, 10  # millimetres in an hour, for the World Meteorological Organization
+# The rain of the notices of the SMN is by day, and its strong words begin at 25 mm.
+RAINS = re.compile(r"(?:lluvias?|chubascos?)(?: puntuales)?(?: (?:muy fuertes|fuertes|intensas|torrenciales|extraordinarias|aisladas))?", re.I)
+STRONG = ("fuertes", "intensas", "torrenciales", "extraordinarias")
 
 
 def hour_at(hours, moment):
@@ -81,12 +85,26 @@ def by_day(options):
     return found
 
 
+def warned(text, state="Chiapas"):
+    """'lluvias puntuales torrenciales en Chiapas (norte)': the strong rain that the SMN expects there, in its
+    own words. None if it only speaks of showers."""
+    for spot in re.finditer(state + r"(?: \([^)]*\))?", text):
+        rains = RAINS.findall(text[:spot.start()])
+        if rains and rains[-1].endswith(STRONG):
+            return f"{rains[-1].lower()} en {spot[0]}"
+    return None
+
+
 def current_front(front, now):
-    """The cold front notice, only if it is recent and mentions Chiapas from today on."""
+    """The cold front notice, only if it is recent and mentions Chiapas from today on.
+
+    The forecast by hour gives the rain of a whole municipality and can fall short: the strong words of the
+    notice go beside it, never instead of it.
+    """
     if not front or not 0 <= now - front["issued_at"] < FRONT_LASTS:
         return None
     today = local(now).date().isoformat()
-    mentions = [m for m in front["mentions"] if m["day"] >= today]
+    mentions = [{**m, "warning": warned(m["text"])} for m in front["mentions"] if m["day"] >= today]
     return {**front, "mentions": mentions} if mentions else None
 
 

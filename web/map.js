@@ -1,7 +1,8 @@
 // The live map: our own picture of the relief, the roads of the state, the trip on top
 // and the rain that is expected at the hour in which the van is where you left it.
 import * as maplibregl from './vendor/maplibre/maplibre-gl.mjs'
-import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, when } from './common.js'
+import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, people, put, shortHour, when } from './common.js'
+import { FAR_NOTE, farRows, farText } from './far.js'
 import { calm, clamp, fit, mix, smooth } from './motion.js'
 import { drawCar, parked } from './car.js'
 import { RAIN, corners, hourly, minuteAt, passing, pointAt, strength, sunAt } from './way.js'
@@ -22,6 +23,8 @@ const ROUND = { 'line-cap': 'round', 'line-join': 'round' }
 const grow = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops]
 const comes = most => grow(CLOSE, 0, CLOSE + 1, most)
 const wide = zoomed => ({ minzoom: CLOSE, ...zoomed })
+const by = (...sizes) => ['match', ['get', 'people'], 15000, sizes[0], 5000, sizes[1], sizes[2]]
+const RISK = { slides: '#7a4a1e', floods: '#1c6ea4' }
 
 const SOME = ['>=', ['get', 'people'], ['step', ['zoom'], 30000, 7, 14000, 8, 7000, 9, 2500, 10, 0]] // from far, only the bigger ones have a name
 const AROUND = ['literal', ['left', [.85, 0], 'right', [-.85, 0], 'bottom', [0, -.85], 'top', [0, .85]]]
@@ -36,9 +39,9 @@ function style(rain) {
       base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
       relief: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12 },
       rain: { type: 'canvas', canvas: rain, coordinates: FIELD, animate: false },
-      roads: { type: 'geojson', data: none }, alone: { type: 'geojson', data: none }, others: { type: 'geojson', data: none },
+      roads: { type: 'geojson', data: none }, weak: { type: 'geojson', data: none }, others: { type: 'geojson', data: none }, far: { type: 'geojson', data: none },
       trip: { type: 'geojson', data: none }, block: { type: 'geojson', data: none },
-      places: { type: 'geojson', data: none }, stops: { type: 'geojson', data: none }, floods: { type: 'geojson', data: none }, room: { type: 'geojson', data: none },
+      places: { type: 'geojson', data: none }, stops: { type: 'geojson', data: none }, risks: { type: 'geojson', data: none }, room: { type: 'geojson', data: none },
     },
     layers: [
       { id: 'paper', type: 'background', paint: { 'background-color': PAPER } },
@@ -54,9 +57,8 @@ function style(rain) {
       { id: 'rain', type: 'raster', source: 'rain', paint: { 'raster-fade-duration': 0, 'raster-opacity': 1 } },
       { id: 'roads-edge', type: 'line', source: 'roads', layout: ROUND, paint: { 'line-color': '#2f6a5e', 'line-opacity': .35, 'line-width': grow(6, 2, 10, 6) } },
       { id: 'roads', type: 'line', source: 'roads', layout: ROUND, paint: { 'line-color': '#fff', 'line-opacity': .92, 'line-width': grow(6, 1, 10, 3.4) } },
-      { id: 'alone-pick', type: 'line', source: 'alone', filter: ['==', ['get', 'i'], -1], layout: ROUND, paint: { 'line-color': INK, 'line-width': grow(6, 9, 10, 16) } },
-      { id: 'alone-edge', type: 'line', source: 'alone', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#fff', 'line-width': grow(6, 5, 10, 10) } },
-      { id: 'alone', type: 'line', source: 'alone', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#6b2d5c', 'line-width': grow(6, 2.6, 10, 6) } },
+      { id: 'weak-edge', type: 'line', source: 'weak', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#fff', 'line-width': grow(6, by(8, 5.4, 3.6), 10, by(17, 11, 7.5)) } },
+      { id: 'weak', type: 'line', source: 'weak', layout: { ...ROUND, visibility: 'none' }, paint: { 'line-color': '#6b2d5c', 'line-width': grow(6, by(5.6, 3.2, 1.6), 10, by(13, 7.5, 4)) } },
       { id: 'others-edge', type: 'line', source: 'others', layout: ROUND, paint: { 'line-color': '#fff', 'line-width': 8 } },
       { id: 'others', type: 'line', source: 'others', layout: ROUND, paint: { 'line-color': '#146356', 'line-width': 4 } },
       { id: 'lights', type: 'circle', source: 'places', paint: { 'circle-color': '#ffce7a', 'circle-blur': 1, 'circle-opacity': 0, 'circle-radius': grow(6, ['interpolate', ['linear'], ['get', 'size'], 3, 5, 6, 17], 10, ['interpolate', ['linear'], ['get', 'size'], 3, 14, 6, 60]) } },
@@ -64,7 +66,9 @@ function style(rain) {
       { id: 'trip', type: 'line', source: 'trip', filter: ['!', ['get', 'after']], layout: ROUND, paint: { 'line-color': '#ffb429', 'line-width': 5 } },
       { id: 'after', type: 'line', source: 'trip', filter: ['get', 'after'], layout: ROUND, paint: { 'line-color': '#7c908d', 'line-width': 4, 'line-dasharray': [.1, 2] } },
       { id: 'block', type: 'line', source: 'block', layout: ROUND, paint: { 'line-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', '#d98a00'], 'line-width': 8 } },
-      { id: 'floods', type: 'circle', source: 'floods', layout: { visibility: 'none' }, paint: { 'circle-color': '#1c6ea4', 'circle-radius': grow(6, 4, 10, 8), 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } },
+      { id: 'risks', type: 'circle', source: 'risks', layout: { visibility: 'none', 'circle-sort-key': ['match', ['get', 'kind'], 'floods', 1, 0] }, paint: { 'circle-color': ['match', ['get', 'kind'], 'floods', RISK.floods, RISK.slides], 'circle-radius': grow(6, 2.6, 10, 6), 'circle-stroke-color': '#fff', 'circle-stroke-width': grow(6, 1, 10, 2) } },
+      { id: 'risks-wet', type: 'circle', source: 'risks', filter: ['in', ['get', 'in'], ['literal', []]], layout: { visibility: 'none' }, paint: { 'circle-color': ['match', ['get', 'kind'], 'floods', RISK.floods, RISK.slides], 'circle-radius': grow(6, 5, 10, 9), 'circle-stroke-color': '#ffb429', 'circle-stroke-width': grow(6, 2.4, 10, 4) } },
+      { id: 'far', type: 'circle', source: 'far', paint: { 'circle-color': '#b83a27', 'circle-radius': grow(6, ['interpolate', ['linear'], ['get', 'size'], 2, 2, 4, 5], 10, ['interpolate', ['linear'], ['get', 'size'], 2, 5, 4, 12]), 'circle-stroke-color': '#fff', 'circle-stroke-width': grow(6, 1.2, 10, 2) } },
       { id: 'places', type: 'circle', source: 'places', paint: { 'circle-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', 'none', '#fff', '#ffb429'], 'circle-radius': grow(6, ['case', ['==', ['get', 'state'], 'none'], 2.4, 5.5], 10, ['case', ['==', ['get', 'state'], 'none'], 5, 8]), 'circle-stroke-color': ['case', ['==', ['get', 'state'], 'none'], '#2f6a5e', '#fff'], 'circle-stroke-width': grow(6, 1.2, 10, 2) } },
       { id: 'names', type: 'symbol', source: 'places', filter: SOME, layout: { 'text-field': ['get', 'name'], 'text-font': ['Medium', 'Gabarito'], 'text-size': grow(6, 11.5, 10, 15), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .6, 'text-justify': 'auto', 'symbol-sort-key': ['-', 0, ['get', 'people']], 'text-padding': 5 }, paint: { 'text-color': INK, 'text-halo-color': '#ffffffd9', 'text-halo-width': 1.6 } },
       { id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-color': '#fff', 'circle-radius': grow(6.8, ['case', ['get', 'end'], 5, 2.4], 8.2, ['case', ['get', 'end'], 6, 4.2]), 'circle-stroke-color': '#0a2f2b', 'circle-stroke-width': grow(6.8, 2, 8.2, 3) } },
@@ -156,7 +160,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   const [network, { areas }] = await Promise.all([api('/network'), api('/municipalities'), document.fonts.load('700 16px Gabarito').catch(() => {})])
   const field = rainField(areas, forecast), wet = el('canvas', { class: 'drops', 'aria-hidden': 'true' }), falling = drops(wet), holder = el('div', { class: 'tiles' })
   put(box, holder, wet)
-  let way = null, trip = null, board = null, leaving = 0, km = 0, night = 0, marks = [], shown = { rain: true, clouds: false, floods: false, alone: false }
+  let way = null, trip = null, board = null, leaving = 0, km = 0, night = 0, marks = [], shown = { rain: true, clouds: false, risks: false, weak: false }
 
   const map = new maplibregl.Map({
     container: holder, style: style(field.canvas), bounds: corners(null, true), fitBoundsOptions: { padding: room() }, minZoom: 5, maxZoom: 14, attributionControl: false,
@@ -169,8 +173,8 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   box.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show')
   for (const [name, w, h] of [['sign', 48, 62], ['told', 38, 38], ['pill', 112, 42], ['van', 62, 44]]) map.addImage(name, new ImageData(w, h))
   map.getSource('roads').setData(many(network.sections.map(s => line(s.line))))
-  map.getSource('floods').setData(many(network.floods.map((f, i) => spot(f.point, { i }))))
-  map.getSource('alone').setData(many(network.alone.map((a, i) => line(a.line, { i }))))
+  map.getSource('risks').setData(many(['slides', 'floods'].flatMap(kind => network[kind].map((r, i) => spot(r.point, { i, kind, in: r.in })))))
+  map.getSource('weak').setData(many(network.weak.map(w => line(w.line, { people: w.people }))))
 
   // ---- The hour: rain, night and the lights of the towns
 
@@ -189,15 +193,23 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
       map.setPaintProperty('night', 'background-opacity', cover * Math.max(dark * .78, dusk * .13))
       map.setPaintProperty('lights', 'circle-opacity', cover * dark * .95)
       map.setPaintProperty('roads', 'line-opacity', .92 - .5 * dark * cover)
+      soak(at)
       if (flip) {
         const deep = dark > .5 && cover
         for (const id of ['names', 'towns']) { map.setPaintProperty(id, 'text-color', deep ? '#fff' : INK); map.setPaintProperty(id, 'text-halo-color', deep ? '#062a30e6' : '#fffffff0') }
       }
       keep()
     }
-    onlabel?.({ at, most: field.most })
+    onlabel?.({ at, most: field.most, wet: Boolean(soaked) })
   }
   const soon = () => { if (!asleep) dirty ||= requestAnimationFrame(paint) }
+  let soaked = ''
+  /** The hills and the streams where it rains hard at that hour stand out. */
+  function soak(at) {
+    if (!shown.risks) return
+    const rain = forecast(), i = rain && Math.floor((at - rain.from) / 3600), wet = rain ? Object.keys(rain.municipalities).filter(code => strength(rain.municipalities[code].rain_mm[i]) > 1) : []
+    if (wet.join() !== soaked) { soaked = wet.join(); map.setFilter('risks-wet', ['in', ['get', 'in'], ['literal', wet]]) }
+  }
   let tight = null, asked = 0, far = false
   function hours(at) { // names of the towns with the hour you go by
     if (!way) return
@@ -280,6 +292,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     map.getSource('trip').setData(many(shut == null ? [line(way.line, { after: false })] : [line([...way.line.slice(0, at), pointAt(way, shut)], { after: false }), line([pointAt(way, shut), ...way.line.slice(at)], { after: true })]))
     map.getSource('others').setData(many(trip.ways.filter(w => w !== way).map(w => line(w.line, { i: trip.ways.indexOf(w) }))))
     map.getSource('block').setData(many(board.events.flatMap(e => e.lines.map(l => line(l, { state: e.state })))))
+    dots(board.reach)
     const near = new Set(way.stops.map(s => s.name))
     map.getSource('places').setData(many(places.map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
     const rest = ['!', ['in', ['get', 'name'], ['literal', [...near]]]]
@@ -287,7 +300,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     marks.forEach(m => m.remove())
     marks = [
       ...board.events.map(e => new maplibregl.Marker({ element: el('div', { class: 'mark' }, el('button', { type: 'button', class: `sign ${e.state}`, 'aria-label': `${STATE[e.state]}: ${e.where}`, onclick: ev => { ev.stopPropagation(); events.includes(e) ? onsign(e) : tip(centre(e), STATE[e.state], [e.where], [link(e.url, e.source), `, ${when(e.published_at, board.now)}`]) } }, el('span', {}, icon(e.state, 20)))), anchor: 'center' }).setLngLat(centre(e))),
-      ...board.reports.map(r => new maplibregl.Marker({ element: el('button', { type: 'button', class: 'told', 'aria-label': `No oficial: ${r.text}, cerca de ${r.near}`, onclick: ev => { ev.stopPropagation(); tip(r.point, r.text, [`Cerca de ${r.near}. Lo cuentan ${people(r.people)}, ${ago(r.at, board.now)}.`], ['No es oficial.']) } }, icon('said', 17)), offset: [-24, -10] }).setLngLat(r.point)),
+      ...board.reports.map(r => new maplibregl.Marker({ element: el('button', { type: 'button', class: 'told', 'aria-label': `No oficial: ${r.text}, cerca de ${r.near}`, onclick: ev => { ev.stopPropagation(); tip(r.point, r.text, [`Cerca de ${r.near}. ${r.people === 1 ? 'Lo cuenta una persona' : `Lo cuentan ${people(r.people)}`}, ${ago(r.at, board.now)}.`], ['No es oficial.']) } }, icon('said', 17)), offset: [-24, -10] }).setLngLat(r.point)),
       // The other ways can be taken from here
       ...trip.ways.filter(w => w !== way).map(w => new maplibregl.Marker({ element: el('button', { type: 'button', class: `route ${w.kind}`, 'aria-label': `Ir ${w.name[0].toLowerCase() + w.name.slice(1)}, ${duration(w.minutes)}`, onclick: ev => { ev.stopPropagation(); onway(w) } }, w.kind === 'detour' || w.state === 'none' ? icon('sign', 16) : icon(w.state, 16), duration(w.minutes)) }).setLngLat(apart(w)[0])),
     ]
@@ -317,32 +330,77 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   }
   map.on('moveend', settle)
   const centre = e => e.point ?? e.lines[e.lines.length >> 1].at(-1)
+  let lost = [] // the towns with a dot: the ones that the closures of now leave far, or the ones of a road that somebody asks about
+  function dots(reach) { lost = reach?.towns ?? []; map.getSource('far').setData(many(lost.map((t, i) => spot(t.point, { i, size: Math.log10(Math.max(100, t.people)) })))) }
   // What was touched is told in a card with a fixed place: a balloon would end under the buttons
   const ring = new maplibregl.Marker({ element: el('div', { class: 'ring' }, el('i', {})) })
-  function tip(at, title, text, soft, i = -1) {
-    ring.remove()
-    map.setFilter('alone-pick', ['==', ['get', 'i'], i])
+  let supposed = false, asking = 0
+  /** A card about a point: a title, sentences or pieces, and who says so. `keep`: the towns of the road that was asked about stay on the map. */
+  function tip(at, title, content, soft, keep) {
+    ring.remove(); asking++
+    if (supposed && !keep) { supposed = false; dots(board.reach) }
     if (!at) return ontip?.(null)
-    if (i < 0) ring.setLngLat(at).addTo(map)
-    const card = ontip(el('b', {}, title), el('p', {}, ...text), soft && el('p', { class: 'soft' }, ...soft)), duration = calm.matches ? 0 : 480
+    ring.setLngLat(at).addTo(map)
+    const card = ontip(el('b', {}, title), ...content.filter(Boolean).map(c => c instanceof Node ? c : el('p', {}, c)), el('p', { class: 'soft' }, ...[soft].flat()))
     // The card does not cover what it talks about
-    const all = (i < 0 ? [at] : network.alone[i].line).map(p => map.project(p)), y = Math.max(...all.map(p => p.y)), top = Math.min(...all.map(p => p.y)), free = room(true)
-    if (y < card.top - 20 && top > free.top - 20 || Math.min(...all.map(p => p.x)) > card.right + 20) return
-    if (y - top < card.top - free.top - 40) return map.panBy([0, y - card.top + 40], { duration })
-    map.fitBounds(network.alone[i].line.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds()), { padding: { ...free, bottom: holder.clientHeight - card.top + 24 }, duration, maxZoom: map.getZoom() })
+    const { x, y } = map.project(at), free = room(true)
+    if (y < card.top - 20 && y > free.top - 20 || x > card.right + 20) return card
+    map.panBy([0, y - (y < free.top ? free.top + 40 : card.top - 40)], { duration: calm.matches ? 0 : 480 })
+    return card
+  }
+  /** What would change if the road closed where it was touched. */
+  async function ask(at) {
+    const title = 'Si se cierra aquí', source = 'Es un cálculo para cualquier día: no dice que vaya a cerrarse.'
+    tip(null); ring.setLngLat(at).addTo(map)
+    let mine = asking
+    const late = setTimeout(() => { if (mine === asking) { tip(at, title, ['Calculando...'], source); mine = asking } }, 300)
+    const found = await api(`/closure?lon=${at[0].toFixed(5)}&lat=${at[1].toFixed(5)}`).catch(error => ({ error }))
+    clearTimeout(late)
+    if (mine !== asking) return // something else was touched
+    if (found.error) return tip(at, title, [found.error.status ? found.error.message : 'No pudimos calcularlo. Revisa tu conexión.'], source)
+    const small = holder.clientWidth < 700 // the bars wait inside, so that the map can be seen
+    const { reach, trips } = found, none = trips.filter(t => t.more_minutes == null), worst = trips.find(t => t.more_minutes > 4)
+    dots(reach); supposed = true
+    const tally = trips.length && `${trips.length === 1 ? 'Por aquí pasa un viaje' : `Por aquí pasan ${trips.length} viajes`} desde Tuxtla. ${none.length ? `Para ${none.length === 1 ? none[0].name : `${none.length} de ellos`} no conocemos otro camino.` : worst ? `El que más pierde es ${worst.name}: ${duration(worst.more_minutes)} más.` : trips.length === 1 ? 'Tiene otro camino que tarda parecido.' : 'Tienen otro camino que tarda parecido.'}`
+    const more = [reach && farRows(reach.towns.slice(0, 3)), tally && el('p', {}, tally)].filter(Boolean)
+    const card = tip(found.point, title, [found.where, ...reach ? farText(reach).slice(0, 1) : ['Ninguna localidad queda 20 minutos o más lejos de su pueblo grande: hay otros caminos cerca.'],
+      ...reach && small ? [el('details', {}, el('summary', {}, 'Cuánto más tardarían'), ...more)] : more], source, true)
+    // The towns it speaks of are seen beside the card
+    const points = [found.point, ...lost.map(t => t.point)], free = room(true), W = holder.clientWidth, H = holder.clientHeight
+    const seen = p => { const { x, y } = map.project(p); return x > 8 && x < W - 8 && y > free.top - 24 && y < H - free.bottom + 60 && !(x < card.right + 8 && y > card.top - 8) }
+    if (!points.every(seen)) map.fitBounds(points.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds()), { padding: small ? { top: free.top, left: 34, right: 40, bottom: H - card.top + 22 } : { ...free, left: card.right + 40 }, duration: calm.matches ? 0 : 900, maxZoom: Math.max(9, map.getZoom()) })
+  }
+  /** The point of a line that is closest to the finger. */
+  function snap(e, lines) {
+    let best = null, least = Infinity
+    for (const f of lines) for (const part of f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.coordinates) part.forEach((p, i) => {
+      if (!i) return
+      const a = map.project(part[i - 1]), b = map.project(p), dx = b.x - a.x, dy = b.y - a.y, t = clamp(((e.point.x - a.x) * dx + (e.point.y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = Math.hypot(a.x + dx * t - e.point.x, a.y + dy * t - e.point.y)
+      if (d < least) { least = d; best = [mix(part[i - 1][0], p[0], t), mix(part[i - 1][1], p[1], t)] }
+    })
+    return best
   }
 
-  const reach = (e, layers) => map.queryRenderedFeatures([[e.point.x - 13, e.point.y - 13], [e.point.x + 13, e.point.y + 13]], { layers: layers.filter(id => map.getLayoutProperty(id, 'visibility') !== 'none') })
+  const under = (e, layers) => map.queryRenderedFeatures([[e.point.x - 13, e.point.y - 13], [e.point.x + 13, e.point.y + 13]], { layers: layers.filter(id => map.getLayoutProperty(id, 'visibility') !== 'none') })
   const closest = (e, found) => found.map(f => { const p = map.project(f.geometry.coordinates); return [Math.hypot(p.x - e.point.x, p.y - e.point.y), f] }).sort((a, b) => a[0] - b[0])[0]?.[1]
   map.on('click', e => {
-    const flood = closest(e, reach(e, ['floods'])), place = closest(e, reach(e, ['places']).concat(reach(e, ['names']))), alone = reach(e, ['alone']).sort((a, b) => b.properties.i - a.properties.i)[0], other = reach(e, ['others'])[0]
-    if (flood) { const f = network.floods[flood.properties.i]; return tip(f.point, 'Punto inundable', [`${f.water.replace('Arroyo S/N', 'Arroyo sin nombre')}, cerca de ${f.name}.`], ['Atlas Nacional de Riesgos, 2018. Dice dónde se ha inundado, no si hoy hay agua.']) }
-    if (alone) { const a = network.alone[alone.properties.i]; return tip(e.lngLat, a.paved ? 'Único camino pavimentado' : 'Único camino', [`${number(a.people)} personas de ${a.places} localidades (${a.names.slice(0, 3).join(', ')}) no tienen otro.`], ['Cálculo con el mapa de INEGI y el censo de 2020. No es un reporte de comunidades incomunicadas.'], alone.properties.i) }
+    const town = closest(e, under(e, ['far'])), risk = closest(e, under(e, ['risks'])), place = closest(e, under(e, ['places']).concat(under(e, ['names']))), other = under(e, ['others'])[0]
+    if (risk) {
+      const { kind, i } = risk.properties, r = network[kind][i], rain = forecast(), mm = rain?.municipalities[r.in]?.rain_mm[Math.floor((moment() - rain.from) / 3600)]
+      const wet = strength(mm) > 1 ? ` A la hora del mapa, el SMN pronostica ahí ${RAIN[strength(mm)].toLowerCase()}.` : ''
+      return kind === 'floods' ? tip(r.point, 'Punto inundable', [`${r.water.replace('Arroyo S/N', 'Arroyo sin nombre')}, cerca de ${r.name}.${wet}`], ['Atlas Nacional de Riesgos, 2018. Dice dónde se ha inundado, no si hoy hay agua.'])
+        : tip(r.point, 'Zona de derrumbe', [`Registrada en este tramo de la carretera.${wet}`], ['SCT e IMT, 2011. Dice dónde se ha caído el cerro, no si hoy hay peligro.'])
+    }
+    if (town) {
+      const t = lost[town.properties.i], then = t.after == null ? `no tiene otro camino ${t.paved ? 'de pavimento' : 'en el mapa'}` : `${supposed ? 'sería' : 'es'} ${t.after_town}, a ${t.after} min`
+      return tip(t.point, t.name, [`${people(t.people)}. Su pueblo grande más cercano ${supposed ? 'es' : 'era'} ${t.town}, a ${t.before} min. ${supposed ? 'Si se cierra ahí' : 'Con el cierre'}, ${then}.${t.dirt != null && t.dirt < (t.after ?? 1e9) - 4 ? ` Por terracería, ${t.dirt} min.` : ''}`], FAR_NOTE, true)
+    }
+    if (shown.weak) { const at = snap(e, under(e, ['weak'])) ?? snap(e, under(e, ['trip', 'after', 'others', 'roads'])); if (at) return ask(at) }
     if (place && place.properties.id !== trip?.id) return onplace(place.properties.id)
     if (other) return onway(trip.ways[other.properties.i])
     tip(null)
   })
-  for (const id of ['places', 'names', 'others', 'floods', 'alone']) { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer' }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = '' }) }
+  for (const id of ['places', 'names', 'others', 'risks', 'far', 'weak']) { map.on('mouseenter', id, () => { map.getCanvas().style.cursor = 'pointer' }); map.on('mouseleave', id, () => { map.getCanvas().style.cursor = '' }) }
 
   // ---- Clouds from the satellite
 
@@ -363,11 +421,11 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     let i = -1, laps = 0 // three laps and it rests on the newest one
     playing = setInterval(() => { i = i >= last ? (laps++, 0) : i + 1; turn(i); if (laps >= 2 && i === last) clearInterval(playing) }, 600)
   }
-  /** What is painted: { rain, clouds, floods, alone } */
+  /** What is painted: { rain, clouds, risks, weak } */
   function layers(next, say) {
     const before = shown
     shown = { ...next }
-    for (const [id, on] of [['rain', shown.rain], ['floods', shown.floods], ['alone', shown.alone], ['alone-edge', shown.alone]]) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
+    for (const [id, on] of [['rain', shown.rain], ['risks', shown.risks], ['risks-wet', shown.risks], ['weak', shown.weak], ['weak-edge', shown.weak]]) map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none')
     if (before.clouds !== shown.clouds) clouds(shown.clouds, say)
     tip(null); painted = null; soon(); touch()
   }
@@ -388,6 +446,8 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
       mine = false
       map.fitBounds(corners(trip, whole), { padding: room(whole), duration: calm.matches ? 0 : ms, maxZoom: 13 })
     },
+    /** Fits some places in the free part of the window. */
+    look(points) { mine = true; map.fitBounds(points.reduce((b, p) => b.extend(p), new maplibregl.LngLatBounds()), { padding: room(), duration: calm.matches ? 0 : 1100, maxZoom: 11 }) },
     near(point) { map.flyTo({ center: point, zoom: Math.max(11, map.getZoom()), padding: room(), duration: calm.matches ? 0 : 1300 }) },
     zoom(by) { mine = true; map.easeTo({ zoom: map.getZoom() + by, duration: calm.matches ? 0 : 320 }) },
     project: points => points.map(p => { const q = map.project(p); return [q.x, q.y] }),
@@ -401,6 +461,6 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     resize() { map.resize(); falling.resize(holder.clientWidth, holder.clientHeight); frame = null },
     /** Resolves when what is needed has been painted. */
     settled: () => map.loaded() && !map.isMoving() ? Promise.resolve() : new Promise(done => { map.once('idle', done); setTimeout(done, 1500) }),
-    label: () => ({ at: moment(), word: dayWord(moment(), board.now), most: field.most }),
+    label: () => ({ at: moment(), most: field.most, wet: Boolean(soaked) }),
   }
 }

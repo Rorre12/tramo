@@ -1,5 +1,5 @@
 // The bar of hours: the day as a strip of sky, the rain of each departure and the clock that rolls under the finger.
-import { dayWord, dot, el, hour, icon, midnight, shortHour } from './common.js'
+import { dateOf, dayWord, dot, el, hour, icon, midnight, shortHour } from './common.js'
 import { buzz, calm, clamp, mix, scrubber, smooth, spring } from './motion.js'
 import { css, tones } from './sky.js'
 import { RAIN, isDark, strength, sunAt } from './way.js'
@@ -109,8 +109,8 @@ export function createHours({ box, onmove, onhour, onrest }) {
   function rainWords(o) { return !o ? 'Sin pronóstico para esa hora.' : o.worst ? `${RAIN[strength(o.rain_mm)]} en ${o.worst}.` : 'Sin lluvia pronosticada en el camino.' }
 
   return {
-    /** wanted: the departure hour (seconds) that was chosen, or null to choose one. */
-    show(next, moment, wanted) {
+    /** wanted: the departure hour (seconds) that was chosen, or null to choose one. warned: the days with a notice of strong rain. */
+    show(next, moment, wanted, warned = []) {
       way = next; now = Math.floor(moment / 60) * 60; options = new Map(way.weather.departures.map(o => [o.at, o]))
       const today = midnight(now)
       if (wanted == null) { // the next hour with light, because the first question is not about the night
@@ -119,7 +119,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
       }
       day = clamp(midnight(wanted), today, today + 2 * 86400)
       days.replaceChildren(...[0, 1, 2].map(i => today + i * 86400).map(d => el('button', { type: 'button', 'data-day': d, 'aria-pressed': 'false',
-        onclick: () => { if (d === day) return; day = d; fill(at.hour); const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n)) } }, dayWord(d, now))))
+        onclick: () => { if (d === day) return; day = d; fill(at.hour); const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n)) } }, dayWord(d, now), warned.includes(dateOf(d)) && [icon('front', 15), el('span', { class: 'sr' }, ', con aviso de lluvias del SMN')])))
       fill((wanted - day) / HOUR)
       size = bar.clientWidth; draw(at.hour)
       const n = Math.round(at.hour)

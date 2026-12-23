@@ -110,6 +110,8 @@ export const shortHour = seconds => hour(seconds).replace(':00', '')
 
 /** '2026-12-24' -> 'jueves 24' */
 export const dayName = date => weekday.format(new Date(date + 'T12:00:00-06:00')).replace(',', '')
+/** The day in Chiapas: '2026-12-24' */
+export const dateOf = seconds => new Date((seconds - 21600) * 1000).toISOString().slice(0, 10)
 /** Midnight of that day in Chiapas, which has no summer time. */
 export const midnight = seconds => Math.floor((seconds - 21600) / 86400) * 86400 + 21600
 /** 'Hoy', 'Mañana' or 'Jueves' */

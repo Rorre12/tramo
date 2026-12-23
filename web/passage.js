@@ -8,14 +8,14 @@ const STEPS = 160, SECONDS = 1.15
 const LAYERS = [
   ['rain', 'rain', 'Lluvia', 'Pronóstico del SMN, por municipio y hora'],
   ['clouds', 'satellite', 'Nubes', 'Fotos del satélite GOES-19'],
-  ['floods', 'water', 'Puntos inundables', 'Atlas Nacional de Riesgos, 2018'],
-  ['alone', 'no_way', 'Único camino', 'Donde no hay otra carretera pavimentada'],
+  ['risks', 'peak', 'Derrumbes e inundaciones', 'Dónde ha pasado, y si hoy llueve ahí'],
+  ['weak', 'no_way', 'Puntos delicados', 'A cuánta gente deja lejos un cierre'],
 ]
 
 export function createPassage({ scene, nodes, store, room, forecast, state, note, onchange, onplace, onway, onsign, onkm }) {
   const { stage, land, box, flip, tools, legend, window: frame } = nodes
   let map = null, loading = null, shown = false, landed = false, whole = false, part = 0, raf = 0, last = 0, wire = null, seen = 0, broken = false
-  let on = { rain: true, floods: false, alone: false, ...store.read('layers', {}), clouds: false }, open = false, sky = null, told = false
+  let on = { rain: true, risks: false, weak: false, ...store.read('layers', {}), clouds: false }, open = false, sky = null, told = false
 
   // ---- The button: a small window to the other view
 
@@ -129,10 +129,15 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
 
   function words(now) {
     if (on.clouds || told || !now) return
-    const { board, lost } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = `${/Hoy|Mañana/.test(day) ? day.toLowerCase() : 'el ' + day.toLowerCase()} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + (now.most == null ? '?' : now.most > 0) + on.rain + lost
+    const { board, lost } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = `${/Hoy|Mañana/.test(day) ? day.toLowerCase() : 'el ' + day.toLowerCase()} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + (now.most == null ? '?' : now.most > 0) + on.rain + (on.risks && now.wet) + on.risks + on.weak + lost + board.reach?.towns.length
     if (legend.dataset.key === key) return
     legend.dataset.key = key; legend.className = 'legend'
-    const old = lost ? el('span', { class: 'lost' }, icon('offline', 15), `Sin conexión, avisos de las ${hour(board.now)}`) : null
+    const old = [ // what else has a colour on the map, only while it is there
+      board.reach && el('span', { class: 'scale' }, el('i', { class: 'far-dot' }), board.reach.towns.length === 1 ? 'Localidad que queda lejos' : 'Localidades que quedan lejos'),
+      on.risks && el('span', { class: 'scale' }, el('i', { class: 'slide-dot' }), 'Zona de derrumbe', el('i', { class: 'flood-dot' }), 'Inundable'),
+      on.risks && now.wet && el('span', { class: 'scale' }, el('i', { class: 'wet-dot' }), 'Con lluvia moderada o fuerte'),
+      on.weak && el('span', { class: 'scale lines' }, ...['mil', '5 mil', '15 mil lejos'].flatMap((words, i) => [el('i', { class: 'w' + i }), words])),
+      lost ? el('span', { class: 'lost' }, icon('offline', 15), `Sin conexión, avisos de las ${hour(board.now)}`) : null]
     if (!on.rain) return put(legend, el('b', {}, text[0].toUpperCase() + text.slice(1)), old)
     const level = strength(now.most)
     put(legend, el('b', {}, `Lluvia ${text}`), now.most ? el('span', { class: 'scale' }, el('i', { class: 'r1' }), 'ligera', el('i', { class: 'r2' }), 'moderada', level > 2 ? [el('i', { class: 'r3' }), 'fuerte'] : null) : el('span', {}, now.most == null ? 'El pronóstico no se pudo leer' : 'Nada en el pronóstico del estado'), old)

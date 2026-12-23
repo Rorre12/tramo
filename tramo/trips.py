@@ -229,8 +229,8 @@ class Trips:
             for f in section["floods"]:
                 point = road.point_at(f["m"])
                 floods.setdefault((f["name"], f["water"], *(round(v, 2) for v in point)),
-                                  {"name": f["name"], "water": f["water"], "point": point})
-            slides += [road.point_at(point["m"]) for point in section["slides"]]
+                                  {"name": f["name"], "water": f["water"], "point": point, "in": f["in"]})
+            slides += [{"point": road.point_at(point["m"]), "in": point["in"]} for point in section["slides"]]
         for section, start, end, people in self.reach.weak:
             level = next(i for i, least in enumerate(WEAK) if people >= least)
             if section not in self._users:

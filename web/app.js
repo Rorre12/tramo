@@ -1,12 +1,13 @@
 // The page: which trip, which way, which hour, and who has to know when one of them changes.
-import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, when } from './common.js'
+import { STATE, ago, api, dateOf, dayName, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, when } from './common.js'
+import { FAR_NOTE, farRows, farText } from './far.js'
 import { createHours } from './hours.js'
 import { createLabels } from './labels.js'
 import { animate, calm, clamp, inOut, out, sheet, smooth } from './motion.js'
 import { createPassage } from './passage.js'
 import { createPicker } from './places.js'
 import { createScene } from './scene.js'
-import { RAIN, heightAt, isDark, kmOfEvent, passing, prepare, strength, sunAt } from './way.js'
+import { RAIN, heightAt, isDark, kmOfEvent, passing, prepare, risks, strength, sunAt } from './way.js'
 
 const $ = id => document.getElementById(id)
 const wide = matchMedia('(min-width: 960px)'), beside = matchMedia('(min-width: 960px) and (max-height: 859px)') // the hours go under the window, or in the column if it is low
@@ -29,7 +30,7 @@ const labels = createLabels({ box: $('labels'), scene, onsign: event => { open(e
 const hours = createHours({
   box: $('hours'),
   onmove(at) { leaving = at; scene.setHour(at); passage?.hour(at) },
-  onhour(at, moment) { chosen = at; towns(moment); if (passage?.shown) return passage.map?.hours(moment); labels.hours(way, moment); phrase(); if (dragging) labels.here(scene.here(), true) },
+  onhour(at, moment) { chosen = at; towns(moment); risky(moment); if (passage?.shown) return passage.map?.hours(moment); labels.hours(way, moment); phrase(); if (dragging) labels.here(scene.here(), true) },
   onrest(at) { chosen = at; store.write('hinted', true); say(`${dayWord(at, board.now)}, sales ${dot(hour(hours.leaving))} ${hours.rainWords(hours.option(at))}`) },
 })
 const say = text => { $('spoken').textContent = text }
@@ -100,8 +101,9 @@ passage = createPassage({
     return wide.matches ? { top: top + 6, left: 90, right: 130, bottom: low() + 90 } : { top, left: whole ? 22 : 54, right: whole ? 22 : 54, bottom: low() + (whole ? 90 : short ? 116 : 130) }
   },
   onchange(shown, done) {
-    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); labels.leave(); if (!shown) { labels.here(null, false); labels.hours(way, leaving); phrase() } }
+    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); labels.leave(); if (!shown) { wanted = null; labels.here(null, false); labels.hours(way, leaving); phrase() } }
     else if (!shown) { labels.choose(way); labels.enter(); phrase() }
+    else arrived()
     controls(); rest()
   },
   onplace: id => choose(id), onway: w => take(w), onsign: event => open(event),
@@ -134,6 +136,20 @@ function swap(node, text) {
   node.textContent = text
   if (!calm.matches) node.animate([{ opacity: .2, transform: 'translateY(5px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' })
 }
+/** What has not been read for too long, in words. It is always told: without a reading, silence says even less. */
+function unread() {
+  const since = s => s.read_at ? ` desde ${ago(s.read_at, board.now)}` : '', { bulletins, forecast, fronts } = board.sources
+  return board.replay ? {} : {
+    bulletins: bulletins.late && `No hemos podido leer a Protección Civil${since(bulletins)}. Puede haber un cierre que no conocemos.`,
+    forecast: forecast.late && `No hemos podido leer el pronóstico del SMN${since(forecast)}.${forecast.read_at ? ' La lluvia que ves es de esa lectura.' : ''}`,
+    fronts: fronts.late && `No hemos podido leer el aviso de frentes fríos del SMN${since(fronts)}.`,
+  }
+}
+/** The strong rain that the SMN warns of for a day, in millimetres of that whole day. The forecast by hour can fall short of it. */
+const IN_A_DAY = { 'muy fuertes': 'de 50 a 75 mm', fuertes: 'de 25 a 50 mm', intensas: 'de 75 a 150 mm', torrenciales: 'de 150 a 250 mm', extraordinarias: 'más de 250 mm' }
+const storms = () => (board.front?.mentions ?? []).filter(m => m.warning)
+const stormy = moment => storms().find(m => m.day === dateOf(moment))
+const howStrong = m => Object.keys(IN_A_DAY).find(word => m.warning.includes(word))
 const eventsOf = way => way.events.map(id => board.events.find(e => e.event === id)).filter(Boolean)
 
 /** A name that does not fit in one line takes the two. */
@@ -166,20 +182,28 @@ function phrase() {
   if (box.dataset.key !== key) {
     box.dataset.key = key; box.className = `say ${way.state}`
     put(box, worst ? el('button', { type: 'button', class: `state ${way.state}`, onclick: () => open(worst) }, icon(way.state, 26), el('span', {}, el('b', {}, STATE[way.state]), el('small', {}, `${worst.source}, ${when(worst.published_at, board.now)}`)), icon('right', 20)) : null,
-      el('h2', {}), el('p', {}), el('button', { type: 'button', class: 'go', hidden: true, onclick: () => hours.go(better.at) }, icon('sun', 18), el('span', {})))
+      el('h2', {}), el('p', {}), el('button', { type: 'button', class: 'go', hidden: true, onclick: () => stormy(hours.leaving) ? reveal('front') : hours.go(better.at) }, icon('sun', 18), el('span', {})))
     if (!calm.matches) [...box.children].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 80 * i, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }
   const title = box.querySelector('h2'), line = box.querySelector('p'), tip = box.querySelector('.go')
   swap(title, worst ? worst.where.replace(/^.*?, km/, 'Km') : rain); title.classList.toggle('long', !worst && rain.length > 27)
-  swap(line, lost ? `Sin conexión. Esto es de las ${hour(board.now)} y puede haber cambiado.` : worst ? rain + '.' : way.kind === 'detour' ? 'Sin avisos en este otro camino, pero no sabemos cómo está hoy.' : 'Sin avisos oficiales. Eso no confirma que esté abierta.')
-  line.classList.toggle('lost', lost); if (lost && !line.querySelector('svg')) line.prepend(icon('offline', 17))
+  const over = worst || !option ? [] : risks(way, hours.leaving)
+  const storm = stormy(hours.leaving), before = line.textContent
+  let text = lost ? `Sin conexión. Esto es de las ${hour(board.now)} y puede haber cambiado.` : worst ? rain + '.' : unread().bulletins || (over.length ? `Esa lluvia te toca en ${spots(over)}. Sin avisos oficiales, pero eso no confirma que esté abierta.` : way.kind === 'detour' ? 'Sin avisos en este otro camino, pero no sabemos cómo está hoy.' : 'Sin avisos oficiales. Eso no confirma que esté abierta.')
+  line.textContent = text
   better = way.weather.days.map(d => d.best).find(b => b && dayWord(b.at, board.now) === dayWord(chosen, board.now))
-  tip.hidden = Boolean(worst) || !better || !option || strength(better.rain_mm) >= strength(option.rain_mm) || better.at < board.now - 3600
+  if (tip.classList.contains('storm') !== Boolean(storm)) { tip.classList.toggle('storm', Boolean(storm)); tip.firstChild.replaceWith(icon(storm ? 'front' : 'sun', 18)) }
+  tip.hidden = !storm && (Boolean(worst) || !better || !option || strength(better.rain_mm) >= strength(option.rain_mm) || better.at < board.now - 3600)
   if (!tip.hidden) {
-    swap(tip.lastChild, `Menos lluvia si sales ${shortHour(better.at)}`)
+    swap(tip.lastChild, storm ? `El SMN avisa lluvias ${howStrong(storm)}` : `Menos lluvia si sales ${shortHour(better.at)}`) // on a day like that no hour is recommended
     const r = tip.getBoundingClientRect(), all = $('window').getBoundingClientRect()
-    tip.hidden = scene.roof(r.left - all.left, r.right - all.left) < r.bottom - all.top + 9 // the sun over the bar also says it
+    if (scene.roof(r.left - all.left, r.right - all.left) < r.bottom - all.top + 9) { // it would step on the mountain
+      if (!storm) tip.hidden = true // the sun over the bar also says it
+      else if (line.offsetHeight) { tip.hidden = true; text += ` El SMN avisa ${dot(storm.warning)}` }
+    }
   }
+  line.textContent = before; swap(line, text)
+  line.classList.toggle('lost', lost); if (lost && !line.querySelector('svg')) line.prepend(icon('offline', 17))
   written()
 }
 let better = null
@@ -188,24 +212,42 @@ let better = null
 
 const section = (title, name, ...content) => el('section', {}, el('h2', {}, icon(name, 20), title), ...content)
 function fill() {
-  const events = eventsOf(way), reports = board.reports.filter(r => r.trip === trip.id), front = board.front
+  const events = eventsOf(way), reports = board.reports.filter(r => r.trip === trip.id), front = board.front, missing = Object.values(unread()).filter(Boolean)
   put($('body'),
+    missing.length ? el('section', { class: 'notice unread' }, el('h2', {}, icon('offline', 22), 'Nos falta información'), ...missing.map(text => el('p', {}, text))) : null,
     ...events.map(notice),
+    storms().length ? cold(front) : null,
     trip.ways.length > 1 ? section('Caminos a ' + trip.name, 'sign', el('div', { class: 'choices' }, ...trip.ways.map(choice)), el('p', { class: 'soft' }, 'Distancias y tiempos según INEGI, sin tráfico. No sabemos cómo está hoy cada camino.')) : null,
     section('Pueblo por pueblo', 'pin', el('ol', { class: 'towns', id: 'towns' })),
     reports.length ? section('Lo que cuentan viajeros', 'said', ...reports.map(r => el('p', {}, el('b', {}, `${r.text}, cerca de ${r.near}. `), `${people(r.people)}, ${ago(r.at, board.now)}.`)), el('p', { class: 'soft' }, 'No es oficial y no cambia el estado del viaje.')) : null,
-    front ? section('Frente frío', 'front', ...front.mentions.map(m => el('p', {}, m.text)), el('p', { class: 'soft' }, link(front.url, `Aviso ${front.number} del SMN`), `, ${when(front.issued_at, board.now)}`)) : null,
-    way.floods.length ? section('Puntos inundables', 'water', el('ul', { class: 'plain' }, ...way.floods.map(f => el('li', {}, el('b', {}, f.name), `, km ${Math.round(f.km)}: ${f.water.replace('Arroyo S/N', 'arroyo sin nombre')}`))), el('p', { class: 'soft' }, 'Atlas Nacional de Riesgos, 2018. Dice dónde se ha inundado, no si hoy hay agua.')) : null,
+    front && !storms().length ? cold(front) : null,
+    way.slides.length || way.floods.length ? section('Derrumbes e inundaciones', 'peak', el('div', { id: 'risky', class: 'risky' }),
+      way.floods.length ? el('details', {}, el('summary', {}, way.floods.length === 1 ? 'El punto inundable del camino' : `Los ${way.floods.length} puntos inundables del camino`), el('ul', { class: 'plain' }, ...way.floods.map(f => el('li', {}, el('b', {}, f.name), `, km ${Math.round(f.km)}: ${f.water.replace('Arroyo S/N', 'arroyo sin nombre')}`)))) : null,
+      el('p', { class: 'soft' }, 'Dicen dónde ha pasado, no si hoy hay peligro. Zonas de derrumbe: SCT e IMT, 2011. Puntos inundables: Atlas Nacional de Riesgos, 2018.')) : null,
     el('a', { class: 'follow', href: `https://t.me/${board.telegram || 'tramo_chiapas_bot'}?start=${trip.id}`, target: '_blank', rel: 'noopener noreferrer' }, icon('send', 22), el('span', {}, el('b', {}, 'Que me avise por Telegram'), `Solo si una fuente oficial informa algo de ${trip.name}.`)),
     el('footer', {}, el('p', {}, 'Tramo no es un sitio oficial. Antes de salir, confirma con Protección Civil.'),
-      el('p', {}, `Montañas: altitud real del camino, dibujada unas ${roughly(scene.taller)} veces más alta que la distancia para que se note. Las de atrás son los cerros más altos a unos 5, 12 y 24 km al ${way.mountains.side}. Carreteras: INEGI, 2026. Lluvia: SMN, por hora y municipio.`)))
-  towns(hours.leaving)
+      el('p', {}, `Montañas: altitud real del camino, dibujada unas ${roughly(scene.taller)} veces más alta que la distancia para que se note. Las de atrás son los cerros más altos a unos 5, 12 y 24 km al ${way.mountains.side}. Carreteras: INEGI, 2026. Lluvia: SMN, por hora y municipio.`), el('p', { id: 'read' })))
+  towns(hours.leaving); risky(hours.leaving); readings()
+}
+/** Until when is known what the page says. */
+function readings() {
+  const { bulletins, forecast } = board.sources, at = s => s.read_at ? when(s.read_at, board.now) : 'todavía no'
+  $('read').textContent = board.replay ? '' : dot(`Última lectura de Protección Civil: ${at(bulletins)}`) + ' ' + dot(`Del pronóstico: ${at(forecast)}`)
+}
+/** The notice of the SMN, with its own words. */
+function cold(front) {
+  const words = [...new Set(storms().map(howStrong))]
+  const node = section('Frente frío', 'front', ...front.mentions.map(m => el('p', {}, el('b', {}, dayName(m.day).replace(/^./, c => c.toUpperCase()) + '. '), m.text)),
+    el('p', { class: 'soft' }, link(front.url, `Aviso ${front.number} del SMN`), `, ${dot(when(front.issued_at, board.now))} `, words.length ? `Lluvias ${words.map(w => `${w}: ${IN_A_DAY[w]}`).join('; ')} en un día, según su escala.` : ''))
+  node.id = 'front'
+  return node
 }
 const roughly = x => { const step = x < 20 ? 1 : x < 50 ? 5 : 10; return number(Math.round(x / step) * step) }
 function notice(e) {
   return el('section', { class: `notice ${e.state}`, id: 'notice-' + e.event }, el('h2', {}, icon(e.state, 22), STATE[e.state]), el('p', {}, el('b', {}, e.where)), el('p', {}, e.text),
     el('p', {}, 'Lo dice ', link(e.url, e.source), `, ${when(e.published_at, board.now)} (${ago(e.published_at, board.now)}). ${e.expired ? 'Venció' : 'Vale hasta'} ${dot(when(e.expires_at, board.now))}`),
-    e.cut_off?.people ? el('p', {}, `Según el mapa de INEGI, ${number(e.cut_off.people)} personas de ${e.cut_off.places.length} localidades no tienen otro camino.`) : null,
+    e.reach ? el('div', { class: 'reach' }, el('h3', {}, 'A quién le queda lejos'), ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
+      e.expired ? null : el('button', { type: 'button', class: 'see', onclick: () => look(e) }, icon('map', 18), 'Verlos en el mapa'), el('p', { class: 'soft' }, FAR_NOTE)) : null,
     e.history.length ? el('details', {}, el('summary', {}, 'Antes de esto'), el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: ${n.status_text.toLowerCase()}. `, link(n.url, 'Fuente'))))) : null)
 }
 function choice(w) {
@@ -226,20 +268,39 @@ function towns(moment) {
     if (air.dataset.is !== name + text) { air.dataset.is = name + text; air.className = `air r${s.air ? strength(s.air.mm) : 0}`; air.replaceChildren(icon(name, 21), text); air.title = s.air ? RAIN[strength(s.air.mm)] : '' }
   })
 }
-/** A tap on a town takes the van there. */
-function visit(km) { if (!wide.matches) tab.go(2); dragging = true; if (passage.shown) passage.map?.touch(); scene.goTo(km, .7); quiet(4200) }
-function open(event) {
+/** 'una zona de derrumbe', '3 zonas de derrumbe y un punto inundable' */
+const spots = found => ['slides', 'floods'].map(kind => [kind, found.reduce((sum, r) => sum + (r.kind === kind ? r.count : 0), 0)]).filter(([, n]) => n)
+  .map(([kind, n]) => kind === 'slides' ? n === 1 ? 'una zona de derrumbe' : `${n} zonas de derrumbe` : n === 1 ? 'un punto inundable' : `${n} puntos inundables`).join(' y ')
+/** The hills and the streams of the way that have rain at the hour you go by. It changes with the hour. */
+function risky(moment) {
+  const box = $('risky')
+  if (!box) return
+  const found = risks(way, moment), known = way.weather.departures.length > 0
+  const all = spots([{ kind: 'slides', count: way.slides.length }, { kind: 'floods', count: way.floods.length }]), most = strength(Math.max(...found.map(r => r.mm)))
+  const storm = stormy(moment), key = JSON.stringify([found, known, storm?.warning])
+  if (box.dataset.key === key) return
+  box.dataset.key = key
+  put(box, found.length ? [el('p', {}, el('b', {}, `${RAIN[most]} en ${spots(found)}`), ' a la hora en que pasas, según el SMN:'),
+    ...found.map(r => el('button', { type: 'button', onclick: () => visit(r.km) }, icon(r.kind === 'slides' ? 'peak' : 'water', 20), el('span', {}, el('b', {}, r.near), el('small', {}, spots([r]))), el('span', { class: `air r${strength(r.mm)}` }, el('time', {}, hour(r.at)), `${r.mm.toFixed(1)} mm`)))]
+    : el('p', {}, `Este camino tiene ${all}. ${known ? `A la hora en que pasas, el pronóstico por hora del SMN no marca ahí lluvia moderada ni fuerte. ${storm ? '' : 'Eso no descarta un derrumbe.'}` : 'El pronóstico no se pudo leer.'}`),
+  storm ? el('p', { class: 'storm' }, el('b', {}, `Ese día el SMN avisa ${dot(storm.warning)}`), ' El pronóstico por hora puede quedarse corto.') : null)
+}
+/** Takes to a part of the sheet, and it nods so that the eye finds it. */
+function reveal(id) {
   if (!wide.matches) tab.go(1)
-  const node = $('notice-' + event.event)
+  const node = $(id)
   if (node) { node.scrollIntoView({ block: 'start', behavior: calm.matches ? 'auto' : 'smooth' }); node.animate([{ scale: 1 }, { scale: 1.02 }, { scale: 1 }], { duration: 420 }) }
 }
+const open = event => reveal('notice-' + event.event)
+/** A tap on a town takes the van there. */
+function visit(km) { if (!wide.matches) tab.go(2); dragging = true; if (passage.shown) passage.map?.touch(); scene.goTo(km, .7); quiet(4200) }
 
 // ---- Choosing
 
 function take(next, { quick = false, stay = false } = {}) {
   if (riding) { riding.abort(); riding = null }
   way = next
-  const picked = hours.show(way, board.now, chosen)
+  const picked = hours.show(way, board.now, chosen, storms().map(m => m.day))
   chosen = picked.at; leaving = picked.leaving
   const signs = eventsOf(way).map(event => ({ event, km: kmOfEvent(way, event) })).filter(s => s.km != null)
   labels.leave()
@@ -298,16 +359,24 @@ const cross = (stop, signal) => new Promise(done => {
   signal.addEventListener('abort', () => { end(); done('left') })
 })
 const readAt = b => b.sources.forecast.read_at
+let wanted = null
+/** The towns that a closure leaves far, on the map. */
+function look(event) {
+  wanted = [event.point ?? event.lines[0][0], ...board.reach?.towns.map(t => t.point) ?? []]
+  if (!wide.matches) tab.go(2)
+  passage.shown ? arrived() : passage.show(true)
+}
+function arrived() { if (wanted) passage.map?.look(wanted); wanted = null }
 /** The rain of the whole state, for the map and for the list of places. */
 const readRain = () => api('/rain').then(r => { rain = r; picker.update({ rain }); passage.map?.rained() }, () => {})
 async function refresh() {
   if (!trip || board.replay || riding || hours.held) return
   try {
     const fresh = await api('/board')
-    const news = b => JSON.stringify([b.events, b.reports, readAt(b)]), same = news(fresh) === news(board)
+    const news = b => JSON.stringify([b.events, b.reports, readAt(b), Object.values(b.sources).map(s => s.late)]), same = news(fresh) === news(board)
     if (readAt(fresh) !== readAt(board)) readRain()
     board = fresh; alone(false)
-    same ? hours.tick(fresh.now) : choose(trip.id, { quick: true, stay: true })
+    if (same) { hours.tick(fresh.now); readings() } else choose(trip.id, { quick: true, stay: true })
   } catch { alone() } // and it tries again in a minute
 }
 setInterval(() => { if (!document.hidden) refresh() }, 60000)

@@ -1,5 +1,6 @@
 """From the editor's form to the map and to Telegram."""
 import base64
+import threading
 import unittest
 import zlib
 from array import array
@@ -19,7 +20,7 @@ from tramo.sky import Sky, parse_times
 from tramo.store import Store
 from tramo.telegram import TelegramError
 from tramo.trips import Trips, UnknownPlace, both
-from tramo.weather import along, by_day, current_front, departures, everywhere, wet_points
+from tramo.weather import along, by_day, current_front, departures, everywhere, warned, wet_points
 
 TRIPS = Trips()
 ROAD = replay.ROAD  # federal highway 195
@@ -179,9 +180,12 @@ class WhoIsLeftFar(unittest.TestCase):
     def test_the_closure_of_8_december(self):
         far = TRIPS.reach.after(TRIPS.cover(ROAD, 86.4))
         self.assertEqual((far["paved"], far["any"]), ({"people": 12138, "places": 13}, {"people": 0, "places": 0}))
-        self.assertEqual(far["towns"][0], {"name": "Ixtacomitán", "people": 5309, "town": "Pichucalco", "before": 11,
-                                           "after": 34, "after_town": "Teapa", "dirt": 22})
-        self.assertEqual(len(far["points"]), 13)
+        first = dict(far["towns"][0])
+        lon, lat = first.pop("point")
+        self.assertTrue(-93.2 < lon < -93 and 17.4 < lat < 17.5)
+        self.assertEqual(first, {"name": "Ixtacomitán", "people": 5309, "town": "Pichucalco", "before": 11, "paved": True,
+                                 "after": 34, "after_town": "Teapa", "dirt": 22})
+        self.assertEqual(len(far["towns"]), 13)
         self.assertIsNone(TRIPS.reach.after(TRIPS.cover(ROAD, 94)))  # there are more roads around Ixtacomitán
 
     def test_two_closures_leave_far_at_least_the_ones_of_each(self):
@@ -470,13 +474,13 @@ class Reading(unittest.TestCase):
         store = Store(":memory:")
         self.addCleanup(store.close)
         readers = Readers(store, TRIPS, Clock(), lambda url: self.PAGES[url].encode())
-        readers.check(forecast=False)
-        readers.check(forecast=False)
+        readers.check("bulletins")
+        readers.check("bulletins")
         found, = store.open_drafts()
         self.assertEqual(found["suggestion"], {"km_from": 86.4})
         self.assertEqual(store.events(), [])
         store.close_draft(found["id"])
-        readers.check(forecast=False)
+        readers.check("bulletins")
         self.assertEqual(store.open_drafts(), [])
 
     def test_a_failing_source_says_so(self):
@@ -485,7 +489,43 @@ class Reading(unittest.TestCase):
         readers = Readers(store, TRIPS, Clock(), lambda url: b"<html>mantenimiento</html>")
         with self.assertLogs("tramo.readers", "WARNING"):
             readers.check()
-        self.assertTrue(all(s["error"] for s in readers.status.values()))
+        self.assertTrue(all(s["error"] and s["late"] for s in readers.state().values()))
+
+    def silent(self, tried, clock):
+        def fetch(url):
+            tried.append((url, clock.time - NOW))
+            raise OSError("no network")
+        return fetch
+
+    def test_a_restart_begins_with_what_was_read_and_its_true_time(self):
+        store, clock, tried = Store(":memory:"), StoppedClock(), []
+        self.addCleanup(store.close)
+        hours = {code: [{"at": NOW, "rain_mm": 1.5, "sky": "Nublado"}] for code in TRIPS.forecast_codes()}
+        store.keep("forecast", NOW - HOUR, hours)
+        readers = Readers(store, TRIPS, clock, self.silent(tried, clock))
+        self.assertEqual(readers.hours, hours)
+        self.assertEqual(readers.state()["forecast"], {"name": "Pronóstico por hora del SMN", "read_at": NOW - HOUR,
+                                                       "error": None, "late": False})
+        with self.assertLogs("tramo.readers", "WARNING"):
+            readers.check()
+            self.assertNotIn(sources.HOURS, [url for url, _ in tried])
+            clock.time += 2 * HOUR  # three hours after it was read
+            readers.check()
+        self.assertIn(sources.HOURS, [url for url, _ in tried])
+        self.assertEqual((readers.hours, readers.state()["forecast"]["read_at"]), (hours, NOW - HOUR))  # it fails, and nothing is lost
+        self.assertEqual(Readers(store, TRIPS, StoppedClock(NOW + 24 * HOUR), None).hours, {})  # too old to begin with it
+
+    def test_a_silent_source_is_asked_less_and_less(self):
+        store, clock, tried = Store(":memory:"), StoppedClock(), []
+        self.addCleanup(store.close)
+        readers = Readers(store, TRIPS, clock, self.silent(tried, clock))
+        with self.assertLogs("tramo.readers", "WARNING"):
+            for minute in range(100):
+                clock.time = NOW + minute * 60
+                readers.check()
+        self.assertEqual([at / 60 for url, at in tried if url == sources.BULLETINS], [0, 5, 15, 35, 65, 95])
+        told = readers.health()["bulletins"]
+        self.assertEqual((told["late"], told["readings"], told["failed"], told["seconds"]), (True, 6, 6, None))
 
 
 class PointsOfTheMap(unittest.TestCase):
@@ -581,6 +621,19 @@ class Weather(unittest.TestCase):
         self.assertIsNone(current_front(None, NOW))
 
 
+    def test_the_strong_rain_of_the_notice_is_told_with_its_own_words(self):
+        for text, told in (
+            ("El frente frío núm. 14 ocasionará lluvias puntuales torrenciales en zonas de Chiapas (norte) y Tabasco (sur).",
+             "lluvias puntuales torrenciales en Chiapas (norte)"),
+            ("Se prevén lluvias muy fuertes en zonas de Chiapas y Quintana Roo.", "lluvias muy fuertes en Chiapas"),
+            ("Lluvias fuertes en Veracruz y Oaxaca, y chubascos en Chiapas.", None),
+            ("Lluvias aisladas en Chiapas (costa).", None),
+            ("Viento en Chiapas, y lluvias intensas en Chiapas (sierra).", "lluvias intensas en Chiapas (sierra)"),
+            ("Lluvias en Tabasco.", None)):
+            with self.subTest(text):
+                self.assertEqual(warned(text), told)
+
+
 class SkyPictures(unittest.TestCase):
     ANSWER = ("<Domain>2026-12-08T10:00:00Z/2026-12-08T13:20:00Z/PT10M,"
               "2026-12-08T14:00:00Z/2026-12-08T14:20:00Z/PT10M</Domain>")
@@ -613,7 +666,7 @@ class WholeJourney(unittest.TestCase):
         self.addCleanup(self.store.close)
         self.telegram = FakeTelegram()
         bot = Bot(self.store, TRIPS, replay=True, api=self.telegram)
-        self.web = TestClient(create_app(self.store, "secreta", replay=True, bot=bot, background=False))
+        self.web = TestClient(create_app(self.store, "secreta", replay=True, bot=bot, background=False, trips=TRIPS))
         self.store.toggle(7, "pichucalco")
 
     def publish_first_draft(self, event=None):
@@ -631,8 +684,7 @@ class WholeJourney(unittest.TestCase):
         self.publish_first_draft()
         shown = self.web.get("/api/board").json()
         self.assertEqual(shown["events"][0]["reach"]["paved"]["places"], 13)
-        self.assertNotIn("points", shown["events"][0]["reach"])
-        self.assertEqual(len(shown["reach"]["points"]), 13)
+        self.assertEqual((len(shown["events"][0]["reach"]["towns"]), len(shown["reach"]["towns"])), (4, 13))
         asked = self.web.get("/api/closure", params={"road": ROAD, "km_from": 86.4}).json()
         self.assertEqual(asked["reach"], shown["reach"])
         self.assertEqual([t["id"] for t in asked["trips"]], ["pichucalco"])
@@ -693,12 +745,42 @@ class WholeJourney(unittest.TestCase):
         roads = self.web.get("/api/editor").json()["roads"]
         self.assertIn(ROAD, [r["id"] for r in roads])
 
+    def test_every_answer_has_its_headers(self):
+        for path in ("/", "/editor", "/api/health"):  # whoever watches a page, or draws its card in a chat, may ask only for this
+            self.assertEqual(self.web.head(path).status_code, 200)
+        for path in ("/", "/app.js", "/nada", "/api/board", "/api/trips/luna", "/api/closure"):
+            with self.subTest(path):
+                headers = self.web.get(path).headers
+                self.assertEqual((headers["X-Content-Type-Options"], headers["X-Frame-Options"]), ("nosniff", "DENY"))
+                self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
+        self.assertEqual(self.web.get("/api/board").headers["Cache-Control"], "no-store")
+        self.assertEqual(self.web.get("/api/places").headers["Cache-Control"], "max-age=300")
+
+    def test_the_server_says_if_a_part_of_it_stopped(self):
+        class Idle(Readers):
+            def run(self):
+                self._stop.wait()
+
+        store = Store(":memory:")
+        readers = Idle(store, TRIPS, Clock())
+        with TestClient(create_app(store, "", readers=readers, use_telegram=False, trips=TRIPS)) as web:
+            well = web.get("/api/health")
+            self.assertEqual((well.status_code, well.json()["parts"]), (200, {"database": True, "readers": True}))
+            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "fronts"})
+            readers.stop()
+            for thread in threading.enumerate():
+                if thread.name == "readers":
+                    thread.join(2)
+            store.close()
+            broken = web.get("/api/health")
+            self.assertEqual((broken.status_code, broken.json()["parts"]), (503, {"database": False, "readers": False}))
+
     def test_guessing_the_password_is_slowed_down(self):
         codes = [self.web.post("/api/login", json={"password": "x"}).status_code for _ in range(6)]
         self.assertEqual(codes, [401] * 5 + [429])
 
     def test_without_a_password_the_panel_is_locked(self):
-        web = TestClient(create_app(Store(":memory:"), "", background=False))
+        web = TestClient(create_app(Store(":memory:"), "", background=False, trips=TRIPS))
         self.assertEqual(web.post("/api/login", json={"password": ""}).status_code, 401)
 
 

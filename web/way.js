@@ -97,6 +97,19 @@ export const passing = (way, leaving) => way.stops.map(s => {
   return { ...s, at, air: hourOf(way, s, at) }
 })
 
+/** The places where the hill has fallen or the water has risen with moderate or heavy rain at the hour you go by, together
+    if they are near the same town. Two facts side by side: it does not say that it will happen. */
+export function risks(way, leaving) {
+  const found = []
+  for (const kind of ['slides', 'floods']) for (const p of way[kind]) {
+    const at = leaving + p.minutes * 60, mm = way.weather.risky[p.forecast]?.[Math.floor((at - way.weather.from) / HOUR)]
+    if (!(strength(mm) > 1)) continue
+    const near = nearest(way, p.km).name, last = found.at(-1)
+    if (last?.kind === kind && last.near === near) { last.count++; last.mm = Math.max(last.mm, mm) } else found.push({ kind, near, count: 1, mm, at, km: p.km })
+  }
+  return found.sort((a, b) => a.at - b.at)
+}
+
 /** The World Meteorological Organization calls it heavy from 10 mm in an hour and moderate from 2.5. */
 export const strength = mm => mm >= 10 ? 3 : mm >= 2.5 ? 2 : mm > 0 ? 1 : 0
 export const RAIN = ['Sin lluvia', 'Lluvia ligera', 'Lluvia moderada', 'Lluvia fuerte']

@@ -21,8 +21,8 @@ from tramo.config import ROOT
 
 CENT = 100
 FAR = 20          # more minutes than usual, to say that a town is left far
-NAMED = 4         # towns that are named, the largest ones
-DOTS = 400        # towns on the map, the largest ones
+NAMED = 4         # towns that are named in a text, the largest ones
+SHOWN = 400       # towns on the map, the largest ones
 STREET_M = 300    # a notice on a town street, which cannot be closed here, is taken to the road this close
 
 
@@ -131,42 +131,39 @@ class Reach:
         """Who is left far if some pieces of road [(section, from metre, to metre, ...), ...] are closed, or None.
 
         `paved`: how many people and towns, without dirt roads. `any`: also with them. `alone`: the ones that no
-        road of the map reaches. `towns`: the largest ones, with the minutes to their large town before and after.
+        road of the map reaches. `towns`: each one, the largest first, with the minutes to its large town before
+        and after. If it has a paved road, `dirt` are the minutes with dirt roads; if not, all of them have.
         """
         return self._after(tuple(sorted(self._pieces(pieces))))
 
-    @lru_cache(maxsize=500)
+    @lru_cache(maxsize=64)
     def _after(self, pieces):
         by_any, by_paved = (net.without(net.closed(pieces)) for net in (self._any, self._paved))
-        far, dirt, alone = [], [], []
-        for place in by_any.keys() | by_paved.keys():
-            before = self._any.usual(place)
-            now = by_any.get(place, before)
-            if before and not now:
-                alone.append(place)
-            if before and (not now or now[0] - before[0] >= FAR):
-                dirt.append(place)
-            paved = self._paved.usual(place)
-            then = by_paved.get(place, paved)
-            if paved and (not then or then[0] - paved[0] >= FAR):
-                far.append((place, paved, then, now))
-        if not (far or dirt):
+        paved, dirt, alone, towns = [], [], [], []
+
+        def far(before, now):
+            return before and (not now or now[0] - before[0] >= FAR)
+
+        for place in sorted(by_any.keys() | by_paved.keys(), key=lambda p: -self.people[p]):
+            before, usual = self._any.usual(place), self._paved.usual(place)
+            now, then = by_any.get(place, before), by_paved.get(place, usual)
+            for found, is_one in ((paved, far(usual, then)), (dirt, far(before, now)), (alone, before and not now)):
+                if is_one:
+                    found.append(place)
+            if far(usual, then) or far(before, now):
+                a, b = (usual, then) if usual else (before, now)
+                towns.append({"name": self.names[place], "people": self.people[place], "point": self.points[place],
+                              "paved": bool(usual), "town": self.towns[a[1]], "before": round(a[0]),
+                              "after": b and round(b[0]), "after_town": b and self.towns[b[1]],
+                              "dirt": round(now[0]) if usual and now else None})
+        if not towns:
             return None
-        people = self.people
 
         def total(places):
-            places = list(places)
-            return {"people": sum(people[p] for p in places), "places": len(places)}
+            return {"people": sum(self.people[p] for p in places), "places": len(places)}
 
-        far.sort(key=lambda f: -people[f[0]])
-        alone.sort(key=lambda p: -people[p])
-        dots = sorted({f[0] for f in far} | set(dirt), key=lambda p: -people[p])[:DOTS]
-        return {"paved": total(f[0] for f in far), "any": total(dirt),
-                "alone": {**total(alone), "names": [self.names[p] for p in alone[:NAMED]]},
-                "towns": [{"name": self.names[p], "people": people[p], "town": self.towns[paved[1]], "before": round(paved[0]),
-                           "after": then and round(then[0]), "after_town": then and self.towns[then[1]],
-                           "dirt": round(now[0]) if now else None} for p, paved, then, now in far[:NAMED]],
-                "points": [[*self.points[p], people[p]] for p in dots]}
+        return {"paved": total(paved), "any": total(dirt), "towns": towns[:SHOWN],
+                "alone": {**total(alone), "names": [self.names[p] for p in alone[:NAMED]]}}
 
     # To compare it with the whole network
 

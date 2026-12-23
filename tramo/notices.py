@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 from tramo import reports
 from tramo.config import spoken_time
+from tramo.reach import NAMED
 from tramo.trips import UnknownPlace
 
 log = logging.getLogger("tramo.notices")
@@ -105,9 +106,11 @@ def board(store, trips, now):
             continue
         if latest["status"] == "closed":
             far = trips.reach.after(pieces)
+            if far:  # here the largest ones; all of them go together at the end
+                far = {**far, "towns": sorted(far["towns"], key=lambda t: not t["paved"])[:NAMED]}
         events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
                        "trips": trips.crossing(s for s, *_ in pieces), **trips.place(*spot(latest)),
-                       "reach": far and {k: v for k, v in far.items() if k != "points"},
+                       "reach": far,
                        "history": [public(n, trips, now) for n in history[1:]]})
     states = {}
     for trip in {t for e in events for t in e["trips"]}:

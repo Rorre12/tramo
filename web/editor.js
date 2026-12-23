@@ -1,4 +1,4 @@
-import { STATE, api, el, icon, when } from './common.js'
+import { STATE, ago, api, el, icon, when } from './common.js'
 
 const $ = id => document.getElementById(id)
 const form = $('notice')
@@ -84,6 +84,11 @@ function lists() {
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api('/reports/hide', { ids: r.ids }), 'Ocultado del mapa.') }, 'Ocultar'))))
     : [el('p', {}, 'Nadie ha reportado en las últimas 6 horas.')])
+  const reading = (name, good, text) => el('li', { class: good ? 'open' : 'caution' }, icon(good ? 'open' : 'caution'), el('span', {}, el('b', {}, name), el('small', {}, text)))
+  $('sources').replaceChildren(...Object.values(info.health).map(s => reading(s.name, !s.error && !s.late, [
+    s.read_at ? `Leído ${ago(s.read_at, board.now)}.` : s.error ? 'No se ha podido leer.' : 'Todavía no se lee.', s.error,
+    s.readings ? `En 24 horas: ${s.readings === 1 ? 'una lectura' : `${s.readings} lecturas`}, ${s.failed ? `${s.failed} sin respuesta` : 'todas bien'}.` : null].filter(Boolean).join(' '))),
+  reading('Bot de Telegram', board.telegram && !info.bot_error, info.bot_error ? `No conecta: ${info.bot_error}` : board.telegram ? `Conectado como @${board.telegram}.` : 'Apagado.'))
 }
 
 /** Two presses instead of a browser dialog. */
@@ -111,7 +116,7 @@ async function load() {
   }
   $('login').hidden = true; $('work').hidden = $('tools').hidden = false
   $('replay').hidden = $('advance').hidden = !board.replay
-  $('check').hidden = board.replay
+  $('check').hidden = $('watch').hidden = board.replay
   const kept = { status: form.status.value, source: form.source.value, event: form.event.value }
   form.source.replaceChildren(...Object.entries(info.sources).map(([id, name]) => option(id, name)))
   $('roads').replaceChildren(...info.roads.map(r => el('option', { value: r.name })))

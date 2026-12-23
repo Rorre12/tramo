@@ -23,6 +23,7 @@ input, select, textarea { width: 100%; min-height: 2.9rem; padding: .5rem .9rem;
 input:hover, select:hover, textarea:hover { border-color: var(--jade); } ::placeholder { color: var(--soft); opacity: 1; }
 
 .card { display: grid; gap: .55rem; padding: 1.1rem 1.2rem 1.2rem; border-radius: 22px; background: #fff; overflow-wrap: anywhere; } .card .body { max-height: 11rem; overflow: auto; white-space: pre-line; font-size: .97rem; }
+#watch { margin-top: 1rem; } #sources { gap: .9rem; padding-left: 1.2rem; list-style: none; } #sources li { display: grid; grid-template-columns: auto 1fr; gap: .7rem; } #sources b, #sources small { display: block; color: var(--ink); } #sources small { font-size: .92rem; color: var(--soft); }
 .state { display: flex; align-items: center; gap: .45rem; } .closed { color: var(--clay); } .one_lane, .caution, .unconfirmed { color: var(--amber); } .open { color: var(--jade); }
 /* What just happened, always in sight */
 #message:not(:empty) { position: fixed; z-index: 1; left: 50%; bottom: 1.2rem; translate: -50% 0; width: max-content; max-width: min(34rem, calc(100% - 2rem)); padding: .8rem 1.3rem .85rem; border-radius: 22px; background: var(--ink); color: #fff; font-weight: 500; box-shadow: 0 18px 36px -18px #06211f; }
