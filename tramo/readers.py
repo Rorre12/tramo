@@ -54,11 +54,11 @@ class Readers:
 
     def check(self, forecast=True):
         with self._busy:
-            self._attempt("bulletins", self.read_bulletins)
-            self._attempt("fronts", self.read_front)
-            read_at = self.status["forecast"]["read_at"]
+            read_at = self.status["forecast"]["read_at"]  # first, because the page is waiting for the rain
             if forecast and (read_at is None or self.clock.now() - read_at > FORECAST_EVERY):
                 self._attempt("forecast", self.read_forecast)
+            self._attempt("bulletins", self.read_bulletins)
+            self._attempt("fronts", self.read_front)
 
     def run(self):
         while not self._stop.is_set():
