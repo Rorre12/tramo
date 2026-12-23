@@ -326,7 +326,8 @@ function take(next, { quick = false, stay = false } = {}) {
   passage.way(now(), stay)
   document.title = `Tuxtla a ${trip.name}${way.state === 'none' ? '' : `: ${STATE[way.state].toLowerCase()}`} | Tramo`
 }
-let asked = 0
+let asked = 0, ahead = 0 // seconds between the clock of the server and the one of this phone
+const onTime = fresh => { ahead = fresh.now - Date.now() / 1000; return fresh }
 async function choose(id, options) {
   const mine = ++asked, same = trip?.id === id ? way.name : null // with fresh data, who was looking at another way stays there
   document.body.classList.add('busy')
@@ -334,7 +335,7 @@ async function choose(id, options) {
     const fresh = await api('/trips/' + id)
     if (mine !== asked) return
     fresh.ways.forEach(prepare)
-    trip = fresh; board.now = fresh.now
+    trip = fresh; board.now = Date.now() / 1000 + ahead
     if (location.hash.slice(1).split('/')[0] !== id) history.replaceState(history.state, '', '#' + id + (passage.shown ? '/mapa' : ''))
     store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 4))
     take(trip.ways.find(w => w.name === same) ?? trip.ways[0], options)
@@ -389,7 +390,7 @@ async function refresh() {
     const fresh = await api('/board')
     const news = b => JSON.stringify([b.events, b.reports, readAt(b), Object.values(b.sources).map(s => s.late)]), same = news(fresh) === news(board)
     if (readAt(fresh) !== readAt(board)) readRain()
-    board = fresh; alone(false)
+    board = onTime(fresh); alone(false)
     if (same) { hours.tick(fresh.now); readings() } else choose(trip.id, { quick: true, stay: true })
   } catch { alone() } // and it tries again in a minute
 }
@@ -403,6 +404,7 @@ addEventListener('offline', () => { if (board && !board.replay) alone() }); addE
 async function start() {
   const wanted = location.hash.slice(1).split('/')[0]
   ;[board, { places }] = await Promise.all([api('/board'), api('/places')])
+  onTime(board)
   const known = id => places.some(p => p.id === id)
   const id = known(wanted) ? wanted : store.read('recent', []).find(known) ?? 'pichucalco'
   picker = createPicker({ dialog: $('picker'), wide, places, store, onpick: choose, onmap: () => passage.show(true, { all: true }) })

@@ -4,7 +4,6 @@ Tramo always signs as the sender and says that it is not an authority. Who said 
 link to what they published. Every message expires, and the replay of a past day is marked as an exercise.
 https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html
 """
-import hashlib
 import re
 from math import cos, hypot, radians
 from xml.etree.ElementTree import Element, SubElement, indent, tostring
@@ -48,10 +47,6 @@ def fill(parent, *pairs):
 def written(root):
     indent(root)
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + tostring(root, encoding="unicode").encode() + b"\n"
-
-
-def etag(body):
-    return f'W/"{hashlib.sha256(body).hexdigest()[:24]}"'
 
 
 def headline(notice, trips):

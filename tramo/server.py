@@ -3,7 +3,6 @@
 `python -m tramo.server` starts it; add `--replay` for the 8 December closure.
 """
 import argparse
-import json
 import logging
 import mimetypes
 import secrets
@@ -14,7 +13,6 @@ from contextlib import asynccontextmanager
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
@@ -24,6 +22,7 @@ from tramo.bot import Bot
 from tramo.config import ROOT, Clock, setting
 from tramo.notices import SOURCES, STATUSES, Rejected, board, check, closed, public, worst_of
 from tramo.readers import Readers
+from tramo.ready import Files, Ready
 from tramo.sky import GIBS, Sky
 from tramo.store import Store
 from tramo.trips import Trips, UnknownPlace
@@ -31,13 +30,15 @@ from tramo.weather import along, current_front, everywhere
 
 WEB = ROOT / "web"
 LOGIN_TRIES, LOGIN_WINDOW = 5, 60
+FRESH = 300  # seconds that the rain of a trip is good for everybody: it is by hour
 TILES = "https://tiles.openfreemap.org"
 RELIEF = "https://s3.amazonaws.com/elevation-tiles-prod/"
 MAPS = f"{TILES} {RELIEF} {GIBS}/"
 CSP = (f"default-src 'self'; connect-src 'self' {MAPS}; img-src 'self' data: blob: {MAPS}; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
        "worker-src 'self' blob:; frame-ancestors 'none'")
-mimetypes.add_type("text/javascript", ".mjs")  # Windows may not know it
+for ending in (".js", ".mjs"):  # Windows gives them other names, or none
+    mimetypes.add_type("text/javascript", ending)
 
 
 class SafeHeaders:
@@ -95,7 +96,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     bot.clock = clock
     sky = sky or Sky()
     readers = readers or Readers(store, trips, clock)
-    sessions, failures, jobs, started = set(), [], {}, clock.now()
+    sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready()
     if replay:
         store.clear_notices()
         replay_day.load(store, clock)
@@ -131,23 +132,22 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 
     # What does not change until the road data does. The browser may keep it for a while.
 
+    A_WHILE = {"Cache-Control": "max-age=300"}
+
     @app.get("/api/places")
-    def get_places(response: Response):
+    def get_places(request: Request):
         """Every destination, for the list and the map."""
-        response.headers["Cache-Control"] = "max-age=300"
-        return {"places": trips.index(), "credits": trips.credits}
+        return ready.answer(request, "places", None, lambda: {"places": trips.index(), "credits": trips.credits}, **A_WHILE)
 
     @app.get("/api/network")
-    def get_network(response: Response):
+    def get_network(request: Request):
         """The roads of all the trips together, simplified, for the map of the state."""
-        response.headers["Cache-Control"] = "max-age=300"
-        return trips.network()
+        return ready.answer(request, "network", None, trips.network, **A_WHILE)
 
     @app.get("/api/municipalities")
-    def get_municipalities(response: Response):
+    def get_municipalities(request: Request):
         """Their simplified limits, to paint the rain of each one on the map."""
-        response.headers["Cache-Control"] = "max-age=300"
-        return trips.municipalities
+        return ready.answer(request, "municipalities", None, lambda: trips.municipalities, **A_WHILE)
 
     @app.get("/api/closure")
     def get_closure(response: Response, road: str = Query("", max_length=80),
@@ -169,7 +169,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
                 place = {"where": trips.where(road, km_from, km_to), "point": trips.place(road, km_from, km_to)["point"]}
         except UnknownPlace as error:
             raise HTTPException(404, str(error)) from None
-        response.headers["Cache-Control"] = "max-age=300"
+        response.headers.update(A_WHILE)
         return {**place, "trips": trips.without([s for s, *_ in pieces]), "reach": trips.reach.after(pieces)}
 
     # What changes with the hour
@@ -196,24 +196,19 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         here = f"{request.url.scheme}://{request.url.netloc}{request.scope.get('root_path', '')}"
         return (setting("TRAMO_URL") or here).rstrip("/")
 
-    def answer(request, body, kind):
-        """Whoever already has this version receives a 304 instead of the same text again."""
-        headers = {"ETag": feeds.etag(body), "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"}
-        if headers["ETag"] in request.headers.get("if-none-match", ""):
-            return Response(status_code=304, headers=headers)
-        return Response(body, media_type=kind, headers=headers)
+    OPEN = {"Access-Control-Allow-Origin": "*"}
 
     @app.get("/api/notices.atom")
     def get_atom(request: Request):
         """The notices of the last 30 days, also the withdrawn ones, for feed readers."""
-        found = store.changed_since(clock.now() - feeds.KEPT)
-        return answer(request, feeds.atom(found, trips, address(request), started, replay), "application/atom+xml")
+        body = feeds.atom(store.changed_since(clock.now() - feeds.KEPT), trips, address(request), started, replay)
+        return ready.answer(request, "atom", body, lambda: body, "application/atom+xml", **OPEN)
 
     @app.get("/api/notices.geojson")
     def get_geojson(request: Request):
         """What is on screen now, to put on another map."""
         found = feeds.geojson(board(store, trips, clock.now()), trips, address(request), replay)
-        return answer(request, json.dumps(found, ensure_ascii=False).encode(), "application/geo+json")
+        return ready.answer(request, "geojson", found, lambda: found, "application/geo+json", **OPEN)
 
     @app.get("/api/notices/{notice}.cap")
     def get_cap(request: Request, notice: int):
@@ -221,23 +216,29 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         found = store.notice(notice)
         if not found:
             raise HTTPException(404, "Ese aviso no existe.")
-        return answer(request, feeds.cap(found, store.before(found), trips, replay), "application/cap+xml")
+        body = feeds.cap(found, store.before(found), trips, replay)
+        return ready.answer(request, "cap", body, lambda: body, "application/cap+xml", **OPEN)
 
     def known(trip: str):
         if trip not in trips.by_id:
             raise HTTPException(404, "Ese viaje no existe.")
         return trip
 
-    @app.get("/api/trips/{trip}")
-    def get_trip(trip: str = Depends(known)):
-        """The ways to a place: the usual one, the detour if it is closed and the really different ones.
-        Each with its state, its relief and the rain that waits at every town, by departure hour."""
+    def seen():
+        """The hour, the notices on screen and what an answer with rain depends on."""
         now = clock.now()
         events = board(store, trips, now)["events"]
-        place = trips.by_id[trip]
-        return {**{k: place[k] for k in ("id", "name", "region", "lon", "lat")}, "now": now, "ways": [
-            {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now)}
-            for way in trips.options(trip, closed(events))]}
+        return now, events, (readers.edition, now // FRESH, [(e["id"], e["state"]) for e in events])
+
+    @app.get("/api/trips/{trip}")
+    def get_trip(request: Request, trip: str = Depends(known)):
+        """The ways to a place: the usual one, the detour if it is closed and the really different ones.
+        Each with its state, its relief and the rain that waits at every town, by departure hour."""
+        now, events, version = seen()
+        return ready.answer(request, f"trip {trip}", version, lambda: {
+            **{k: trips.by_id[trip][k] for k in ("id", "name", "region", "lon", "lat")}, "ways": [
+                {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now)}
+                for way in trips.options(trip, closed(events))]})
 
     @app.get("/api/trips/{trip}/find")
     def find(q: str, trip: str = Depends(known)):
@@ -246,10 +247,10 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         return {"understood": kms, "places": places}
 
     @app.get("/api/rain")
-    def get_rain():
+    def get_rain(request: Request):
         """Rain by hour on the way to every place and in every municipality."""
-        now = clock.now()
-        return everywhere(trips, readers.hours, now, frozenset(closed(board(store, trips, now)["events"])))
+        now, events, version = seen()
+        return ready.answer(request, "rain", version, lambda: everywhere(trips, readers.hours, now, closed(events)))
 
     @app.get("/api/sky")
     def get_sky():
@@ -351,7 +352,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def editor_page():
         return FileResponse(WEB / "editor.html")
 
-    app.mount("/", StaticFiles(directory=WEB), name="web")
+    app.mount("/", Files(ready, directory=WEB), name="web")
     return app
 
 

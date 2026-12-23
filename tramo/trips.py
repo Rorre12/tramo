@@ -180,10 +180,13 @@ class Trips:
         for steps in others:
             if self._shared(steps, usual) < REALLY_OTHER:
                 found.setdefault(steps, "other")
-        ways = [{**self.route(place_id, steps), "kind": kind} for steps, kind in found.items()]
-        for way, name in zip(ways, names_of(ways, self.sections)):
-            way["name"] = name
-        return ways
+        return [{**self.route(place_id, steps), "kind": kind, "name": name}
+                for (steps, kind), name in zip(found.items(), self._named(place_id, tuple(found)))]
+
+    @lru_cache(maxsize=5000)
+    def _named(self, place_id, found):
+        """The names of some ways. To compare them point by point is slow, and a closure needs it for many trips."""
+        return names_of([self.route(place_id, steps) for steps in found], self.sections)
 
     def _shared(self, steps, others):
         lengths = {s.lstrip("-"): self.sections[s.lstrip("-")]["metres"] for s in steps}

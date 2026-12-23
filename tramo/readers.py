@@ -21,11 +21,20 @@ LATEST = 5  # bulletins looked at each time
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
-        self.hours, self.front = {}, None
+        self.edition, self.hours, self.front = 0, {}, None
         self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in SOURCES.items()}
         self._next, self._failures = dict.fromkeys(SOURCES, 0), dict.fromkeys(SOURCES, 0)
         self._stop, self._busy, self._since = threading.Event(), threading.Lock(), clock.now()
         self._recall()
+
+    @property
+    def hours(self):
+        """The forecast of each municipality. `edition` changes with it."""
+        return self._hours
+
+    @hours.setter
+    def hours(self, hours):
+        self._hours, self.edition = hours, self.edition + 1
 
     def _recall(self):
         """Start with the last thing that was read, with its true time, and not from nothing."""
