@@ -29,7 +29,7 @@ const labels = createLabels({ box: $('labels'), scene, onsign: event => { open(e
 const hours = createHours({
   box: $('hours'),
   onmove(at) { leaving = at; scene.setHour(at); passage?.hour(at) },
-  onhour(at, moment) { chosen = at; labels.hours(way, moment); phrase(); towns(moment); if (passage?.shown) passage.map?.hours(moment); else if (dragging) labels.here(scene.here(), true) },
+  onhour(at, moment) { chosen = at; towns(moment); if (passage?.shown) return passage.map?.hours(moment); labels.hours(way, moment); phrase(); if (dragging) labels.here(scene.here(), true) },
   onrest(at) { chosen = at; store.write('hinted', true); say(`${dayWord(at, board.now)}, sales ${dot(hour(hours.leaving))} ${hours.rainWords(hours.option(at))}`) },
 })
 const say = text => { $('spoken').textContent = text }
@@ -60,7 +60,7 @@ function measure() {
   const box = $('window').getBoundingClientRect(), foot = low()
   scene.resize(box.width, box.height, Math.max(240, box.height - foot), wide.matches)
   document.body.style.setProperty('--low', foot + 'px')
-  if (way) labels.choose(way)
+  if (way) { labels.choose(way); written() }
   passage?.resize()
 }
 new ResizeObserver(measure).observe($('window')); new ResizeObserver(measure).observe($('hours'))
@@ -82,7 +82,7 @@ passage = createPassage({
     return wide.matches ? { top: top + 6, left: 90, right: 130, bottom: low() + 90 } : { top, left: whole ? 22 : 54, right: whole ? 22 : 54, bottom: low() + (whole ? 90 : short ? 116 : 130) }
   },
   onchange(shown, done) {
-    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); labels.leave(); if (!shown) labels.here(null, false) }
+    if (!done) { if (riding) riding.abort(); dragging = false; if (!wide.matches && tab.level === 0) tab.go(2); labels.leave(); if (!shown) { labels.here(null, false); labels.hours(way, leaving); phrase() } }
     else if (!shown) { labels.choose(way); labels.enter(); phrase() }
     controls(); rest()
   },
@@ -132,6 +132,14 @@ function header() {
   put($('ways'), trip.ways.length > 1 ? trip.ways.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
     w.kind === 'detour' ? icon('sign', 18) : w.state === 'none' ? null : el('span', { class: `dot ${w.state}` }, icon(w.state, 14), el('span', { class: 'sr' }, STATE[w.state])), `${w.name} `, el('span', {}, duration(w.minutes)))) : [])
 }
+/** Tells the landscape where there are words, so that they can always be read. */
+function written() {
+  const all = $('window').getBoundingClientRect(), range = document.createRange(), lines = []
+  for (const node of $('say').querySelectorAll(':scope > h2, :scope > p')) { range.selectNodeContents(node); lines.push(...range.getClientRects()) }
+  const seen = lines.filter(r => r.width > 2)
+  scene.words = riding || !seen.length ? null : [Math.min(...seen.map(r => r.left)) - all.left, Math.min(...seen.map(r => r.top)) - all.top, Math.max(...seen.map(r => r.right)) - all.left, Math.max(...seen.map(r => r.bottom)) - all.top]
+}
+document.fonts?.ready.then(() => way && written())
 function phrase() {
   const box = $('say'), events = eventsOf(way), worst = events.find(e => e.state === way.state), option = hours.option(chosen)
   const rain = option?.worst ? `${RAIN[strength(option.rain_mm)]} en ${option.worst}` : option ? 'Sin lluvia en el camino' : 'Sin pronóstico para esa hora'
@@ -157,7 +165,7 @@ function phrase() {
     const r = tip.getBoundingClientRect(), all = $('window').getBoundingClientRect()
     tip.hidden = scene.roof(r.left - all.left, r.right - all.left) < r.bottom - all.top + 9 // the sun over the bar also says it
   }
-  scene.veil.to = box.getBoundingClientRect().bottom - $('window').getBoundingClientRect().top
+  written()
 }
 let better = null
 
@@ -256,7 +264,7 @@ async function ride() {
   let how
   if (passage.shown) how = await cross(stop, mine.signal)
   else {
-    scene.veil.to = -99
+    written()
     const { tour } = await import('./ride.js')
     how = await tour({ scene, stop, signal: mine.signal })
   }

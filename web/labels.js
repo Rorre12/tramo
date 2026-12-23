@@ -17,7 +17,7 @@ export function createLabels({ box, scene, onsign }) {
     })
     signs = events.map(({ event, km }) => ({ km, node: el('button', { type: 'button', class: `sign ${event.state}`, 'aria-label': `${STATE[event.state]}: ${event.where}`, onclick: () => onsign(event) }, el('span', {}, icon(event.state, 20))) }))
     box.replaceChildren(...stops.map(s => s.node), ...signs.map(s => s.node), card)
-    for (const s of stops) s.wide = s.node.lastChild.offsetWidth
+    for (const s of stops) { s.wide = s.node.lastChild.offsetWidth; s.tall = s.node.lastChild.offsetHeight + 17 } // with a line for the rain
     hours(way, null); choose(way)
   }
   /** The two ends always; then where it rains more, and the biggest towns, while they do not touch. */
@@ -50,7 +50,9 @@ export function createLabels({ box, scene, onsign }) {
       let low = y // the road must not cross the name
       const from = s.end === 'first' ? 0 : s.end === 'last' ? -s.wide : -s.wide / 2, to = from + s.wide
       for (let d = from; d <= to; d += 6) { const at = x + d; if (at >= scene.xOf(0) && at <= scene.xOf(way.long)) low = Math.max(low, scene.floor(at)) }
-      s.node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; s.node.style.setProperty('--dip', `${Math.min(70, low - y).toFixed(1)}px`)
+      const dip = Math.min(Math.max(24, scene.size.bottom - y - s.tall - 16), low - y)
+      s.node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`; s.node.style.setProperty('--dip', `${dip.toFixed(1)}px`)
+      s.node.classList.toggle('hung', dip > 26) // far from its point: a line joins them
     }
     for (const s of signs) s.node.style.transform = `translate(${scene.xOf(s.km).toFixed(1)}px, ${scene.yOf(s.km).toFixed(1)}px)`
     if (room && Math.abs(scene.cam.zx - room) > .25) choose(way)

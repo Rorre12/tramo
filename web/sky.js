@@ -69,11 +69,11 @@ export const css = c => `rgb(${rgb(c).join(' ')})`
 const light = c => { const [r, g, b] = c.map(v => linear(v / 255)); return .2126 * r + .7152 * g + .0722 * b }
 const ratio = (a, b) => (Math.max(a, b) + .05) / (Math.min(a, b) + .05)
 const INK = [13, 43, 41], PAPER = [255, 255, 255]
-/** Which text reads better over some colours (RGB from 0 to 255), and how much veil it needs behind to reach 4.6 to 1. */
+/** Which text reads better over some colours (RGB from 0 to 255), and how much veil it needs behind to reach 5 to 1. */
 export function textOver(colors, was) {
-  const worst = (text, veil) => Math.min(...colors.map(c => ratio(light(c.map((v, i) => mix(v, veil[1][i], veil[0]))), light(text))))
-  const ink = worst(INK, [0, PAPER]), paper = worst(PAPER, [0, INK]), dark = paper * (was ? 1.12 : 1) > ink // it does not blink at the limit
-  let veil = 0
-  while (veil < .7 && worst(dark ? PAPER : INK, [veil, dark ? INK : PAPER]) < 4.6) veil += .04
-  return { dark, veil: +veil.toFixed(2) }
+  const sorted = colors.map(c => [light(c), c]).sort((a, b) => a[0] - b[0]), end = sorted.length - 1
+  const need = (text, veil, [, c]) => { let much = 0; while (much < .9 && ratio(light(c.map((v, i) => mix(v, veil[i], much))), light(text)) < 5) much += .03; return much }
+  const ink = need(INK, PAPER, sorted[Math.round(end * .015)]), paper = need(PAPER, INK, sorted[Math.round(end * .985)]) // over the darkest and over the brightest
+  const dark = was ? paper <= ink + .1 : paper < ink - .1 // it does not blink at the limit
+  return { dark, veil: dark ? paper : ink }
 }

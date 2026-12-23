@@ -5,10 +5,12 @@ import { ROWS } from './sky.js'
 export const COLUMNS = 512   // of heights
 export const TINTS = 96      // of colour and weather
 export const EXTRA = .15     // of the width, on each side, for when the camera moves
+const LOOK = [32, 12]        // pixels of the tiny picture that tells what is behind the words
 
 const VERTEX = `#version 300 es
+uniform vec4 part; // which piece of the picture: all of it, or only what is behind the words
 out vec2 at;
-void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); at = vec2(p.x, 1. - p.y); gl_Position = vec4(p * 2. - 1., 0., 1.); }`
+void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); at = part.xy + vec2(p.x, 1. - p.y) * part.zw; gl_Position = vec4(p * 2. - 1., 0., 1.); }`
 
 // Made once: soft noise (r, g), veins (b) and grain (a), all of them without seams.
 const NOISE = `#version 300 es
@@ -28,8 +30,8 @@ uniform vec2 size;
 uniform float px, time, span, sky, meadow, age, drift, slant, near;
 uniform vec4 zoom, mid, push, base, tall, sun, moon;
 uniform vec3 glow;
-uniform vec4 veil; // behind the text of the sky: colour and how much
-uniform float words, high; // down to where there is text; how high the sun is, from 0 to 1
+uniform vec4 veil, words; // behind the text of the sky: colour and how much, and where it is (left, top, right, bottom)
+uniform float high; // how high the sun is, from 0 to 1
 in vec2 at; out vec4 color;
 
 float column(float u) { return (u + ${EXTRA}) / ${(1 + 2 * EXTRA).toFixed(2)}; }
@@ -112,13 +114,13 @@ void main() {
 
   float wet = wx.g, damp = .42 + .5 * wx.b;
   c = ridge(c, y.w, slope.w, 5., span * .5, damp * 1.05, .05);
-  c = mix(c, veil.rgb, veil.a * (1. - .8 * disc) * (1. - smoothstep(words - 30., words + 50., p.y)));
   c = ridge(c, y.z, slope.z, 6., span * .52, damp * .95, .07);
   if (wet > .004) { // the curtain of rain, between the ridges
     float fall = texture(noise, vec2((p.x - p.y * slant) / 120., p.y / 900. - time * .55)).r;
     c = mix(c, mix(mist, tone(u, 1.), .35), clamp(wet * 1.1, 0., 1.) * smoothstep(sky * .55, sky * 1.05, p.y) * (.38 + .5 * fall));
   }
   c = ridge(c, y.y, slope.y, 7., span * .55, damp * .85, .09);
+  c = mix(c, veil.rgb, veil.a * (1. - smoothstep(5., 90., length(max(max(words.xy - p, p - words.zw), 0.) * vec2(.7, 1.)))));
 
   float d = p.y - y.x, inside = clamp(d * px + .5, 0., 1.);
   if (inside > 0.) { // the mountain of the trip
@@ -200,7 +202,8 @@ export function createLand(canvas, onlost) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
     return t
   }
-  let program, where = {}
+  let program, where = {}, small, asked = null, pack = null
+  const pixels = new Uint8Array(LOOK[0] * LOOK[1] * 4)
   function setup() {
     gl.bindVertexArray(gl.createVertexArray())
     texture(0, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, COLUMNS, 1, 0, gl.RGBA, gl.FLOAT, null)
@@ -210,7 +213,8 @@ export function createLand(canvas, onlost) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
     const frame = gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER, frame); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, noise, 0)
-    gl.useProgram(build(NOISE)); gl.viewport(0, 0, 512, 512); gl.drawArrays(gl.TRIANGLES, 0, 3)
+    const noisy = build(NOISE)
+    gl.useProgram(noisy); gl.uniform4f(gl.getUniformLocation(noisy, 'part'), 0, 0, 1, 1); gl.viewport(0, 0, 512, 512); gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(frame)
     gl.generateMipmap(gl.TEXTURE_2D)
     texture(4, gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR)
@@ -219,11 +223,24 @@ export function createLand(canvas, onlost) {
     where = {}
     for (let i = 0; i < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); i++) { const { name } = gl.getActiveUniform(program, i); where[name] = gl.getUniformLocation(program, name) }
     ;['land', 'tint', 'air', 'noise', 'plants'].forEach((name, i) => gl.uniform1i(where[name], i))
+    const colour = gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER, colour); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, ...LOOK)
+    small = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, small); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour); gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    asked = null
   }
   setup()
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); onlost(true) })
   canvas.addEventListener('webglcontextrestored', () => { setup(); onlost(false) })
   const fill = (unit, width, height, type, data) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, type, data) }
+  function send(values) {
+    for (const [name, v] of Object.entries(values)) {
+      const at = where[name]
+      if (at == null) continue
+      if (typeof v === 'number') gl.uniform1f(at, v)
+      else if (v.length === 2) gl.uniform2fv(at, v); else if (v.length === 3) gl.uniform3fv(at, v); else gl.uniform4fv(at, v)
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  }
   return {
     heights: data => fill(0, COLUMNS, 1, gl.FLOAT, data),
     colours: data => fill(1, TINTS, ROWS, gl.UNSIGNED_BYTE, data),
@@ -231,13 +248,27 @@ export function createLand(canvas, onlost) {
     /** values: {name: number or list}, every uniform of the program. */
     draw(values) {
       gl.viewport(0, 0, canvas.width, canvas.height)
-      for (const [name, v] of Object.entries(values)) {
-        const at = where[name]
-        if (at == null) continue
-        if (typeof v === 'number') gl.uniform1f(at, v)
-        else if (v.length === 2) gl.uniform2fv(at, v); else if (v.length === 3) gl.uniform3fv(at, v); else gl.uniform4fv(at, v)
-      }
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      send({ ...values, part: [0, 0, 1, 1] })
     },
+    /** Paints what is behind some words, without the veil, in a tiny picture. Nothing waits for it: the answer is in seen() some frames later. */
+    look(values, [left, top, right, bottom]) {
+      if (asked) return false
+      const [w, h] = values.size
+      gl.bindFramebuffer(gl.FRAMEBUFFER, small); gl.viewport(0, 0, ...LOOK)
+      send({ ...values, veil: [0, 0, 0, 0], part: [left / w, top / h, (right - left) / w, (bottom - top) / h] })
+      pack = gl.createBuffer()
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.length, gl.STREAM_READ)
+      gl.readPixels(0, 0, ...LOOK, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      asked = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush()
+      return true
+    },
+    seen() {
+      if (!asked || gl.clientWaitSync(asked, 0, 0) === gl.TIMEOUT_EXPIRED) return null
+      gl.deleteSync(asked); asked = null
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(pack)
+      return Array.from({ length: LOOK[0] * LOOK[1] }, (_, i) => [pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]])
+    },
+    get looking() { return asked !== null },
   }
 }

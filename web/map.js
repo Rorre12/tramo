@@ -84,7 +84,8 @@ function rainField(areas, forecast) {
   const TALL = Math.round(WIDE * (y(n) - y(s)) / ((e - w) * Math.PI / 180))
   const sheet = (a, b) => Object.assign(document.createElement('canvas'), { width: a, height: b })
   const flat = sheet(WIDE, TALL), tiny = sheet(46, Math.round(46 * TALL / WIDE)), final = sheet(WIDE, TALL)
-  const pen = flat.getContext('2d'), small = tiny.getContext('2d', { willReadFrequently: true }), last = final.getContext('2d')
+  const own = { willReadFrequently: true } // small pictures that are read all the time: they stay out of the graphics card
+  const pen = flat.getContext('2d', own), small = tiny.getContext('2d', own), last = final.getContext('2d', own)
   const shapes = areas.map(a => {
     const path = new Path2D()
     for (const ring of a.rings) { ring.forEach(([lon, lat], i) => path[i ? 'lineTo' : 'moveTo']((lon - w) / (e - w) * WIDE, (y(n) - y(lat)) / (y(n) - y(s)) * TALL)); path.closePath() }
@@ -109,7 +110,7 @@ function rainField(areas, forecast) {
         pen.fillStyle = pen.strokeStyle = tone(mm, night); pen.fill(s.path); pen.lineWidth = .7; pen.stroke(s.path)
       }
       small.clearRect(0, 0, tiny.width, tiny.height); last.clearRect(0, 0, WIDE, TALL)
-      small.imageSmoothingQuality = last.imageSmoothingQuality = 'high'
+      small.imageSmoothingQuality = last.imageSmoothingQuality = 'medium'
       small.drawImage(flat, 0, 0, tiny.width, tiny.height); last.drawImage(tiny, 0, 0, WIDE, TALL)
       much = most ? small.getImageData(0, 0, tiny.width, tiny.height).data : null
       return true
@@ -174,14 +175,15 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
   // ---- The hour: rain, night and the lights of the towns
 
   const moment = () => leaving + (way ? minuteAt(way, km) * 60 : 0)
-  let painted = null, dirty = 0, asleep = false
-  function paint() {
+  let painted = null, dirty = 0, asleep = false, rained = 0, owed = false
+  function paint(now = 0) {
     dirty = 0
     const at = moment(), h = sunAt(at).height, dark = smooth(-1, -10, h), dusk = smooth(12, 1, h) * (1 - dark)
-    if (painted === null || Math.abs(at - painted) > 100 || Math.abs(dark - night) > .02) {
+    if (painted === null || owed || Math.abs(at - painted) > 100 || Math.abs(dark - night) > .02) {
       const flip = painted === null || (dark > .5) !== (night > .5)
       painted = at; night = dark
-      if (shown.rain && field.draw(at, dark)) { const s = map.getSource('rain'); s.play(); s.pause() }
+      owed = shown.rain && !flip && now - rained < 45 // the rain changes slowly: under a fast finger every third frame is enough
+      if (owed) soon(); else if (shown.rain && field.draw(at, dark)) { rained = now; const s = map.getSource('rain'); s.play(); s.pause() }
       const cover = shown.clouds ? 0 : 1
       map.setPaintProperty('night', 'background-color', dusk > dark ? '#e8702a' : '#04242d')
       map.setPaintProperty('night', 'background-opacity', cover * Math.max(dark * .78, dusk * .13))
