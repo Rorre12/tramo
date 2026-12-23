@@ -16,11 +16,11 @@ form.stack { background: #fff; border-radius: 26px; padding: 1.4rem; gap: 1rem; 
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; align-items: end; } .actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
 button, .button { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .3rem 1.2rem; border: 0; border-radius: 999px; background: var(--jade); color: #fff; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; transition: transform .45s var(--spring), background-color .2s; }
-button:hover, .button:hover { background: var(--deep); } button:active, .button:active { transform: scale(.97); } button:disabled { opacity: .5; cursor: default; }
-.quiet { background: #fff; color: var(--ink); font-weight: 600; } .quiet:hover { background: var(--pale); } .stack .quiet { background: var(--mist); } .stack .quiet:hover { background: var(--pale); }
+@media (hover: hover) { button:hover, .button:hover { background: var(--deep); } } button:active, .button:active { transform: scale(.97); } button:disabled { opacity: .5; cursor: default; }
+.quiet { background: #fff; color: var(--ink); font-weight: 600; } @media (hover: hover) { .quiet:hover { background: var(--pale); } } .stack .quiet { background: var(--mist); } @media (hover: hover) { .stack .quiet:hover { background: var(--pale); } }
 label { display: block; margin: 0 0 .3rem .2rem; font-weight: 600; font-size: .95rem; }
 input, select, textarea { width: 100%; min-height: 2.9rem; padding: .5rem .9rem; border: 1.5px solid #6d8583; border-radius: 15px; background: #fff; color: inherit; font: inherit; transition: border-color .2s; } textarea { display: block; resize: vertical; }
-input:hover, select:hover, textarea:hover { border-color: var(--jade); } ::placeholder { color: var(--soft); opacity: 1; }
+@media (hover: hover) { input:hover, select:hover, textarea:hover { border-color: var(--jade); } } ::placeholder { color: var(--soft); opacity: 1; }
 
 .card { display: grid; gap: .55rem; padding: 1.1rem 1.2rem 1.2rem; border-radius: 22px; background: #fff; overflow-wrap: anywhere; } .card .body { max-height: 11rem; overflow: auto; white-space: pre-line; font-size: .97rem; }
 #watch { margin-top: 1rem; } #sources { gap: .9rem; padding-left: 1.2rem; list-style: none; } #sources li { display: grid; grid-template-columns: auto 1fr; gap: .7rem; } #sources b, #sources small { display: block; color: var(--ink); } #sources small { font-size: .92rem; color: var(--soft); }

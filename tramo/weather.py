@@ -21,6 +21,23 @@ def hour_at(hours, moment):
     return hours[i] if i >= 0 and moment < hours[i]["at"] + HOUR else None
 
 
+def strength(mm):
+    """0 to 3: none, light, moderate, heavy."""
+    return 0 if not mm else 1 if mm < MODERATE else 2 if mm < HEAVY else 3
+
+
+def most_rain(way, forecast, leaving):
+    """(millimetres, probability, town) of the worst hour for whoever leaves at that moment, or None if the
+    forecast does not cover the whole way."""
+    met = []
+    for stop in way["stops"]:
+        hour = hour_at(forecast.get(stop["forecast"], []), leaving + stop["minutes"] * 60)
+        if hour is None:
+            return None
+        met.append((hour["rain_mm"], hour["rain_chance"], stop["name"]))
+    return max(met, key=lambda m: m[:2])
+
+
 def departures(way, forecast, now):
     """For each departure hour, the worst rain met on the way.
 
@@ -32,14 +49,9 @@ def departures(way, forecast, now):
     first = now - now % HOUR
     for start in (first + i * HOUR for i in range(AHEAD)):
         leaving = max(start, now)
-        met = []
-        for stop in way["stops"]:
-            hour = hour_at(forecast.get(stop["forecast"], []), leaving + stop["minutes"] * 60)
-            if hour is None:
-                break
-            met.append((hour["rain_mm"], hour["rain_chance"], stop["name"]))
-        else:
-            mm, chance, name = max(met, key=lambda m: m[:2])
+        worst = most_rain(way, forecast, leaving)
+        if worst:
+            mm, chance, name = worst
             found.append({"at": start, "arrive": leaving + way["minutes"] * 60,
                           "rain_chance": chance, "rain_mm": mm, "worst": name if mm or chance else None})
     return found

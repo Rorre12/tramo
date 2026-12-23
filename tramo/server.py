@@ -3,6 +3,7 @@
 `python -m tramo.server` starts it; add `--replay` for the 8 December closure.
 """
 import argparse
+import json
 import logging
 import mimetypes
 import secrets
@@ -17,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
+from tramo import feeds
 from tramo import replay as replay_day
 from tramo.bot import Bot
 from tramo.config import ROOT, Clock, setting
@@ -98,10 +100,16 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         store.clear_notices()
         replay_day.load(store, clock)
 
+    def front():
+        now = clock.now()
+        return current_front(replay_day.front(now) if replay else readers.front, now)
+
+    bot.outlook = lambda: {"hours": readers.hours, "front": front(), "sources": None if replay else readers.state()}
+
     @asynccontextmanager
     async def lifespan(_):
         if background:
-            work = {"bot": bot.run} if use_telegram and setting("TELEGRAM_BOT_TOKEN") else {}
+            work = {"bot": bot.run, "departures": bot.watch} if use_telegram and setting("TELEGRAM_BOT_TOKEN") else {}
             work |= {} if replay else {"readers": readers.run}
             for name, job in work.items():
                 jobs[name] = threading.Thread(target=job, name=name, daemon=True)
@@ -171,8 +179,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """Notices and reports on screen, and the state of the trips that have a notice."""
         now = clock.now()
         return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
-                "front": current_front(replay_day.front(now) if replay else readers.front, now),
-                **board(store, trips, now)}
+                "front": front(), **board(store, trips, now)}
 
     @app.get("/api/notices")
     def get_notices():
@@ -181,6 +188,40 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         rows = [n for history in store.events() for n in history]
         rows.sort(key=lambda n: n["published_at"], reverse=True)
         return {"now": now, "replay": replay, "notices": [public(n, trips, now) for n in rows]}
+
+    # The same notices for other programs. Any page can read them.
+
+    def address(request):
+        """Where this is served, also if it lives inside another site."""
+        here = f"{request.url.scheme}://{request.url.netloc}{request.scope.get('root_path', '')}"
+        return (setting("TRAMO_URL") or here).rstrip("/")
+
+    def answer(request, body, kind):
+        """Whoever already has this version receives a 304 instead of the same text again."""
+        headers = {"ETag": feeds.etag(body), "Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"}
+        if headers["ETag"] in request.headers.get("if-none-match", ""):
+            return Response(status_code=304, headers=headers)
+        return Response(body, media_type=kind, headers=headers)
+
+    @app.get("/api/notices.atom")
+    def get_atom(request: Request):
+        """The notices of the last 30 days, also the withdrawn ones, for feed readers."""
+        found = store.changed_since(clock.now() - feeds.KEPT)
+        return answer(request, feeds.atom(found, trips, address(request), started, replay), "application/atom+xml")
+
+    @app.get("/api/notices.geojson")
+    def get_geojson(request: Request):
+        """What is on screen now, to put on another map."""
+        found = feeds.geojson(board(store, trips, clock.now()), trips, address(request), replay)
+        return answer(request, json.dumps(found, ensure_ascii=False).encode(), "application/geo+json")
+
+    @app.get("/api/notices/{notice}.cap")
+    def get_cap(request: Request, notice: int):
+        """One notice as a message of the Common Alerting Protocol 1.2."""
+        found = store.notice(notice)
+        if not found:
+            raise HTTPException(404, "Ese aviso no existe.")
+        return answer(request, feeds.cap(found, store.before(found), trips, replay), "application/cap+xml")
 
     def known(trip: str):
         if trip not in trips.by_id:
@@ -273,7 +314,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         found = store.notice(notice)
         if not found or found["withdrawn"]:
             raise HTTPException(404, "Ese aviso ya no está publicado.")
-        store.withdraw(notice)
+        store.withdraw(notice, clock.now())
         tasks.add_task(bot.deliver_correction, found)
         return {"ok": True}
 

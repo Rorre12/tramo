@@ -36,9 +36,21 @@ def local(timestamp):
     return datetime.fromtimestamp(timestamp, CHIAPAS)
 
 
+def spoken_hour(timestamp):
+    """'8:20 a.m.'"""
+    moment = local(timestamp)
+    return f"{moment.hour % 12 or 12}:{moment.minute:02} {'a.m.' if moment.hour < 12 else 'p.m.'}"
+
+
 def spoken_time(timestamp):
     """'8 dic, 8:20 a.m.'"""
     moment = local(timestamp)
     month = "ene feb mar abr may jun jul ago sep oct nov dic".split()[moment.month - 1]
-    half = "a.m." if moment.hour < 12 else "p.m."
-    return f"{moment.day} {month}, {moment.hour % 12 or 12}:{moment.minute:02} {half}"
+    return f"{moment.day} {month}, {spoken_hour(timestamp)}"
+
+
+def spoken_day(timestamp, now):
+    """'hoy', 'mañana' or 'el viernes 25'"""
+    day, today = local(timestamp).date(), local(now).date()
+    name = "lunes martes miércoles jueves viernes sábado domingo".split()[day.weekday()]
+    return {0: "hoy", 1: "mañana"}.get((day - today).days, f"el {name} {day.day}")

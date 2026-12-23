@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS notices (
     id INTEGER PRIMARY KEY, event INTEGER, section TEXT NOT NULL, km_from REAL, km_to REAL,
     status TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     published_at REAL NOT NULL, expires_at REAL NOT NULL, confirmed_at REAL NOT NULL,
-    withdrawn INTEGER NOT NULL DEFAULT 0);
+    withdrawn REAL NOT NULL DEFAULT 0);  -- when
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     title TEXT NOT NULL, text TEXT NOT NULL, published_at REAL NOT NULL,
@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS deliveries (
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, trip TEXT NOT NULL, stop INTEGER NOT NULL,
     kind TEXT NOT NULL, at REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS departures (
+    chat INTEGER NOT NULL, trip TEXT NOT NULL, leave_at REAL NOT NULL, until REAL NOT NULL,
+    write_at REAL NOT NULL, written INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, trip));
 CREATE TABLE IF NOT EXISTS kept (name TEXT PRIMARY KEY, read_at REAL NOT NULL, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, at REAL NOT NULL, seconds REAL NOT NULL, error TEXT);
@@ -42,7 +45,7 @@ class Store:
     def clear_notices(self):
         """Start a replay from zero, keeping the subscriptions."""
         with self._lock, self._db:
-            for table in ("notices", "drafts", "deliveries", "reports"):
+            for table in ("notices", "drafts", "deliveries", "reports", "departures"):
                 self._db.execute(f"DELETE FROM {table}")
 
     def close(self):
@@ -73,8 +76,17 @@ class Store:
     def notice(self, notice_id):
         return next(iter(self._read("SELECT * FROM notices WHERE id = ?", notice_id)), None)
 
-    def withdraw(self, notice_id):
-        self._write("UPDATE notices SET withdrawn = 1 WHERE id = ?", notice_id)
+    def withdraw(self, notice_id, now):
+        self._write("UPDATE notices SET withdrawn = ? WHERE id = ?", now, notice_id)
+
+    def changed_since(self, moment):
+        """Every notice published or withdrawn since then, also the withdrawn ones."""
+        return self._read("SELECT * FROM notices WHERE max(confirmed_at, withdrawn) >= ?", moment)
+
+    def before(self, notice):
+        """The notices of the same event that this one replaces, the oldest first."""
+        return self._read("SELECT * FROM notices WHERE event = ? AND NOT withdrawn AND (published_at, id) < (?, ?) "
+                          "ORDER BY published_at, id", notice["event"], notice["published_at"], notice["id"])
 
     def events(self):
         """Notices of each event, newest first: [[latest, ..., first], ...]."""
@@ -176,9 +188,36 @@ class Store:
     def forget(self, chat):
         """Delete everything known about a person."""
         with self._lock, self._db:
-            self._db.execute("DELETE FROM subscriptions WHERE chat = ?", (chat,))
-            self._db.execute("DELETE FROM deliveries WHERE chat = ?", (chat,))
-            self._db.execute("DELETE FROM reports WHERE chat = ?", (chat,))
+            for table in ("subscriptions", "deliveries", "reports", "departures"):
+                self._db.execute(f"DELETE FROM {table} WHERE chat = ?", (chat,))
+
+    # Departures: who asked for a message before leaving, one for each trip. They are deleted when it ends.
+
+    def add_departure(self, chat, trip, leave_at, until, write_at, written=False):
+        self._write("INSERT OR REPLACE INTO departures VALUES (?, ?, ?, ?, ?, ?)", chat, trip, leave_at, until, write_at, written)
+
+    def drop_departure(self, chat, trip, leave_at):
+        return bool(self._write("DELETE FROM departures WHERE chat = ? AND trip = ? AND leave_at = ?", chat, trip, leave_at).rowcount)
+
+    def departures_of(self, chat, now):
+        return self._read("SELECT * FROM departures WHERE chat = ? AND until > ? ORDER BY leave_at", chat, now)
+
+    def travellers(self, trips, now):
+        """Who has not arrived yet and takes one of these trips."""
+        marks = ", ".join("?" * len(trips))
+        return [row["chat"] for row in self._read(
+            f"SELECT DISTINCT chat FROM departures WHERE until > ? AND trip IN ({marks})", now, *trips)]
+
+    def to_write(self, now):
+        return self._read("SELECT * FROM departures WHERE NOT written AND write_at <= ? ORDER BY leave_at", now)
+
+    def mark_written(self, departure, written=True):
+        """True only for the first one that marks it, so nobody gets the same message twice."""
+        return bool(self._write("UPDATE departures SET written = ? WHERE chat = ? AND trip = ? AND leave_at = ? AND written != ?",
+                                written, departure["chat"], departure["trip"], departure["leave_at"], written).rowcount)
+
+    def drop_arrived(self, now):
+        self._write("DELETE FROM departures WHERE until <= ? AND written", now)
 
     def claim_delivery(self, notice_id, chat):
         """True only the first time, so nobody gets the same notice twice."""
@@ -187,6 +226,17 @@ class Store:
 
     def delivery_result(self, notice_id, chat, result):
         self._write("UPDATE deliveries SET result = ? WHERE notice = ? AND chat = ?", result, notice_id, chat)
+
+    def undelivered(self, now):
+        """(notice, chat) of what a failure of the network stopped, while it is still the news."""
+        return [(row["notice"], row["chat"]) for row in self._read(
+            "SELECT d.notice, d.chat FROM deliveries d JOIN notices n ON n.id = d.notice WHERE d.result = 'failed' "
+            "AND NOT n.withdrawn AND n.expires_at > ? AND NOT EXISTS (SELECT 1 FROM notices later WHERE later.event = n.event "
+            "AND NOT later.withdrawn AND (later.published_at, later.id) > (n.published_at, n.id))", now)]
+
+    def reclaim_delivery(self, notice_id, chat):
+        return bool(self._write("UPDATE deliveries SET result = 'sending' WHERE notice = ? AND chat = ? AND result = 'failed'",
+                                notice_id, chat).rowcount)
 
     def reached(self, notice_id):
         """Who received a notice."""

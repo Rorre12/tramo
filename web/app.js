@@ -1,5 +1,5 @@
 // The page: which trip, which way, which hour, and who has to know when one of them changes.
-import { STATE, ago, api, dateOf, dayName, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, when } from './common.js'
+import { STATE, ago, api, dateOf, dayName, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, stampOf, when } from './common.js'
 import { FAR_NOTE, farRows, farText } from './far.js'
 import { createHours } from './hours.js'
 import { createLabels } from './labels.js'
@@ -30,7 +30,7 @@ const labels = createLabels({ box: $('labels'), scene, onsign: event => { open(e
 const hours = createHours({
   box: $('hours'),
   onmove(at) { leaving = at; scene.setHour(at); passage?.hour(at) },
-  onhour(at, moment) { chosen = at; towns(moment); risky(moment); if (passage?.shown) return passage.map?.hours(moment); labels.hours(way, moment); phrase(); if (dragging) labels.here(scene.here(), true) },
+  onhour(at, moment) { chosen = at; towns(moment); risky(moment); follow(moment); if (passage?.shown) return passage.map?.hours(moment); labels.hours(way, moment); phrase(); if (dragging) labels.here(scene.here(), true) },
   onrest(at) { chosen = at; store.write('hinted', true); say(`${dayWord(at, board.now)}, sales ${dot(hour(hours.leaving))} ${hours.rainWords(hours.option(at))}`) },
 })
 const say = text => { $('spoken').textContent = text }
@@ -218,16 +218,30 @@ function fill() {
     ...events.map(notice),
     storms().length ? cold(front) : null,
     trip.ways.length > 1 ? section('Caminos a ' + trip.name, 'sign', el('div', { class: 'choices' }, ...trip.ways.map(choice)), el('p', { class: 'soft' }, 'Distancias y tiempos según INEGI, sin tráfico. No sabemos cómo está hoy cada camino.')) : null,
+    el('div', { class: 'ask', id: 'ask' }),
     section('Pueblo por pueblo', 'pin', el('ol', { class: 'towns', id: 'towns' })),
     reports.length ? section('Lo que cuentan viajeros', 'said', ...reports.map(r => el('p', {}, el('b', {}, `${r.text}, cerca de ${r.near}. `), `${people(r.people)}, ${ago(r.at, board.now)}.`)), el('p', { class: 'soft' }, 'No es oficial y no cambia el estado del viaje.')) : null,
     front && !storms().length ? cold(front) : null,
     way.slides.length || way.floods.length ? section('Derrumbes e inundaciones', 'peak', el('div', { id: 'risky', class: 'risky' }),
       way.floods.length ? el('details', {}, el('summary', {}, way.floods.length === 1 ? 'El punto inundable del camino' : `Los ${way.floods.length} puntos inundables del camino`), el('ul', { class: 'plain' }, ...way.floods.map(f => el('li', {}, el('b', {}, f.name), `, km ${Math.round(f.km)}: ${f.water.replace('Arroyo S/N', 'arroyo sin nombre')}`)))) : null,
       el('p', { class: 'soft' }, 'Dicen dónde ha pasado, no si hoy hay peligro. Zonas de derrumbe: SCT e IMT, 2011. Puntos inundables: Atlas Nacional de Riesgos, 2018.')) : null,
-    el('a', { class: 'follow', href: `https://t.me/${board.telegram || 'tramo_chiapas_bot'}?start=${trip.id}`, target: '_blank', rel: 'noopener noreferrer' }, icon('send', 22), el('span', {}, el('b', {}, 'Que me avise por Telegram'), `Solo si una fuente oficial informa algo de ${trip.name}.`)),
     el('footer', {}, el('p', {}, 'Tramo no es un sitio oficial. Antes de salir, confirma con Protección Civil.'),
-      el('p', {}, `Montañas: altitud real del camino, dibujada unas ${roughly(scene.taller)} veces más alta que la distancia para que se note. Las de atrás son los cerros más altos a unos 5, 12 y 24 km al ${way.mountains.side}. Carreteras: INEGI, 2026. Lluvia: SMN, por hora y municipio.`), el('p', { id: 'read' })))
-  towns(hours.leaving); risky(hours.leaving); readings()
+      el('p', {}, `Montañas: altitud real del camino, dibujada unas ${roughly(scene.taller)} veces más alta que la distancia para que se note. Las de atrás son los cerros más altos a unos 5, 12 y 24 km al ${way.mountains.side}. Carreteras: INEGI, 2026. Lluvia: SMN, por hora y municipio.`), el('p', { id: 'read' }),
+      el('p', {}, '¿Tienes una radio, una página o un mapa? Estos avisos también salen en ', el('a', { href: 'api/notices.atom' }, 'Atom y CAP'), ' y en ', el('a', { href: 'api/notices.geojson' }, 'GeoJSON'), '.')))
+  towns(hours.leaving); risky(hours.leaving); follow(hours.leaving); readings()
+}
+/** Telegram: a message before the chosen departure or, for who leaves now, only if there is a notice. */
+function follow(moment) {
+  const box = $('ask'), later = moment - board.now >= 3600, key = later ? stampOf(moment) : 'now'
+  if (!box || box.dataset.key === key) return
+  const start = what => `https://t.me/${board.telegram || 'tramo_chiapas_bot'}?start=${what}`, day = dayWord(moment, board.now).toLowerCase()
+  const fresh = box.dataset.later !== String(later)
+  box.dataset.key = key; box.dataset.later = later
+  if (fresh) put(box, el('a', { class: 'follow', target: '_blank', rel: 'noopener noreferrer' }, icon(later ? 'bell' : 'send', 22), el('span', {}, el('b', {}, later ? 'Escríbeme antes de salir' : 'Que me avise por Telegram'), el('span', {}))),
+    later && el('a', { class: 'only', href: start(trip.id), target: '_blank', rel: 'noopener noreferrer' }, 'O avísame solo si hay un cierre'))
+  const main = box.firstChild, words = main.querySelector('span > span')
+  main.href = start(later ? `${trip.id}_${key}` : trip.id)
+  swap(words, later ? `${day === 'mañana' || day === 'hoy' ? day[0].toUpperCase() + day.slice(1) : 'El ' + day}, ${hour(moment)} Te mando por Telegram los avisos y la lluvia de tu camino.` : `Solo si una fuente oficial informa algo de ${trip.name}.`)
 }
 /** Until when is known what the page says. */
 function readings() {

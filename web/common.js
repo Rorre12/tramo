@@ -21,6 +21,7 @@ const ICONS = { // Lucide, ISC licence
   people: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/>',
   out: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
+  bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   play: '<path d="M6 4.500v15a1 1 0 0 0 1.520.85l12.300-7.500a1 1 0 0 0 0-1.700L7.520 3.650A1 1 0 0 0 6 4.500Z"/>',
   stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
@@ -112,6 +113,8 @@ export const shortHour = seconds => hour(seconds).replace(':00', '')
 export const dayName = date => weekday.format(new Date(date + 'T12:00:00-06:00')).replace(',', '')
 /** The day in Chiapas: '2026-12-24' */
 export const dateOf = seconds => new Date((seconds - 21600) * 1000).toISOString().slice(0, 10)
+/** The hour as it travels in a link: '202612240600' */
+export const stampOf = seconds => new Date((seconds - 21600) * 1000).toISOString().replace(/\D/g, '').slice(0, 12)
 /** Midnight of that day in Chiapas, which has no summer time. */
 export const midnight = seconds => Math.floor((seconds - 21600) / 86400) * 86400 + 21600
 /** 'Hoy', 'Mañana' or 'Jueves' */

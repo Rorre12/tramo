@@ -1,5 +1,6 @@
 """From the editor's form to the map and to Telegram."""
 import base64
+import re
 import threading
 import unittest
 import zlib
@@ -8,7 +9,7 @@ from datetime import datetime
 
 from fastapi.testclient import TestClient
 
-from tramo import replay, reports, sources
+from tramo import leaving, replay, reports, sources
 from tramo.bot import Bot
 from tramo.config import CHIAPAS, Clock
 from tramo.kilometre import Road, metres_between
@@ -32,6 +33,15 @@ FACEBOOK = "https://www.facebook.com/share/p/1E32uzHgjJ/"
 def draft(**changes):
     return {"section": ROAD, "km_from": 86.4, "km_to": None, "status": "closed", "source": "pc",
             "text": "Cierre total.", "url": FACEBOOK, "published_at": NOW - HOUR, "hours": 12, **changes}
+
+
+MIDNIGHT = datetime(2026, 12, 8, tzinfo=CHIAPAS).timestamp()
+
+
+def forecast(rain=lambda town, hour: 0, hours=48):
+    """Hours since midnight. A rain of 90 is a probability of 90 and 9 millimetres."""
+    return {town: [{"at": MIDNIGHT + h * HOUR, "rain_chance": rain(town, h), "rain_mm": rain(town, h) / 10, "temp": 20,
+                    "sky": "", "wind": 5, "wind_from": 90, "humidity": 80} for h in range(hours)] for town in TRIPS.forecast_codes()}
 
 
 class StoppedClock:
@@ -305,7 +315,7 @@ class Board(unittest.TestCase):
     def test_a_withdrawn_update_brings_back_the_previous_state(self):
         first = self.add()
         second = self.add(first["event"], status="open", published_at=NOW)
-        self.store.withdraw(second["id"])
+        self.store.withdraw(second["id"], NOW)
         self.assertEqual(self.state(), "closed")
 
 
@@ -462,6 +472,212 @@ class Telegram(unittest.TestCase):
                 bot.handle(update)
 
 
+class BeforeLeaving(unittest.TestCase):
+    """The message at the hour that each person chose. It is 8 December, 9:00 a.m."""
+    SIX = MIDNIGHT + 30 * HOUR  # tomorrow
+    AT = "202612090600"
+    SMN = "https://smn.conagua.gob.mx/aviso"
+
+    def setUp(self):
+        self.store = Store(":memory:")
+        self.addCleanup(self.store.close)
+        self.bot = Bot(self.store, TRIPS, api=FakeTelegram(), clock=StoppedClock())
+        self.known = {"hours": {}, "front": None, "sources": None}
+        self.bot.outlook = lambda: self.known
+
+    def press(self, data, chat=1):
+        self.bot.handle({"callback_query": {"id": "1", "data": data, "message": {"message_id": 5, "chat": {"id": chat}}}})
+        return self.bot.api.last("editMessageText")["text"]
+
+    def write(self, text, chat=1):
+        self.bot.handle({"message": {"chat": {"id": chat}, "text": text}})
+        return self.bot.api.sent[-1][1]
+
+    def buttons(self):
+        return [b["callback_data"] for row in self.bot.api.last("editMessageText")["reply_markup"]["inline_keyboard"] for b in row]
+
+    def at(self, moment):
+        """What goes out when the clock says so."""
+        self.bot.clock.time, before = moment, len(self.bot.api.sent)
+        self.bot.write_before_leaving()
+        return self.bot.api.sent[before:]
+
+    def test_from_the_link_of_the_page_to_the_message(self):
+        self.assertIn("Sales a Pichucalco mañana, a las 6:00 a.m. ¿Cuándo te escribo?", self.write(f"/start pichucalco_{self.AT}"))
+        told = self.press(f"go:pichucalco:{self.AT}:n")
+        self.assertIn("Te escribo hoy, a las 8:00 p.m.", told)
+        self.assertIn("no lo tomes como buena señal", told)
+        self.assertEqual(self.at(NOW + HOUR), [])
+        (chat, text), = self.at(MIDNIGHT + 20 * HOUR)
+        self.assertEqual(chat, 1)
+        for part in ("Sales a Pichucalco mañana, a las 6:00 a.m., y llegas como a las 9:17 a.m.: por Bochil",
+                     "Eso no quiere decir que esté abierto", "No pude leer el pronóstico", "confirma con Protección Civil"):
+            self.assertIn(part, text)
+        self.assertEqual(self.at(MIDNIGHT + 21 * HOUR), [])  # only once
+
+    def test_from_the_bot_day_hour_and_when(self):
+        self.assertIn("¿Qué día sales a Pichucalco?", self.press("go:pichucalco"))
+        self.assertEqual(self.buttons(), ["go:pichucalco:20261208", "go:pichucalco:20261209", "go:pichucalco:20261210"])
+        self.assertIn("¿A qué hora sales a Pichucalco hoy?", self.press("go:pichucalco:20261208"))
+        self.assertEqual(self.buttons()[0], "go:pichucalco:202612081000")  # it is nine
+        self.press("go:pichucalco:202612081000")
+        self.press("go:pichucalco:202612081100")
+        self.assertEqual(self.buttons(), ["go:pichucalco:202612081100:h", "go:pichucalco"])  # the evening before has passed
+        self.assertIn("Te escribo hoy, a las 10:00 a.m.", self.press("go:pichucalco:202612081100:h"))
+
+    def test_what_the_message_tells(self):
+        self.store.add_notice(check(draft(hours=48), TRIPS, NOW))
+        self.store.add_departure(1, "pichucalco", self.SIX, self.SIX + 4 * HOUR, NOW)
+        self.known = {"hours": forecast(lambda town, hour: 60 if hour == 33 else 0), "sources": None,  # rain only at nine in the morning
+                      "front": {"url": self.SMN, "mentions": [{"day": "2026-12-09", "warning": "lluvias intensas en Chiapas (norte)"}]}}
+        (_, text), = self.at(NOW)
+        for part in ("Sales a Pichucalco mañana, a las 6:00 a.m.\n\nCierre total: Federal 195, km 86+400", FACEBOOK,
+                     "Otro camino que evita ese punto, según INEGI: por la autopista", "Llegas como a las 9:03 a.m. No sabemos cómo está hoy",
+                     f"El SMN avisa para mañana: lluvias intensas en Chiapas (norte). {self.SMN}", "lluvia moderada en", "6.0 mm"):
+            self.assertIn(part, text)
+        self.assertNotIn("menos lluvia", text)  # with a warning of the SMN no hour is recommended
+
+    def test_the_hills_and_the_hour_with_less_rain(self):
+        self.known["hours"] = forecast(lambda town, hour: 60 if hour > 31 else 0)
+        text = "\n".join(leaving.brief(TRIPS, "pichucalco", self.SIX, NOW, [], self.known))
+        self.assertRegex(text, r"Esa lluvia te toca en zonas de derrumbe .*cerca de .*\(\d+:\d\d a\.m\.\)")
+        self.assertNotIn("menos lluvia", text)  # leaving earlier is by night, and that is not suggested
+        self.known["hours"] = forecast(lambda town, hour: 60 if 30 <= hour < 36 else 0)
+        text = "\n".join(leaving.brief(TRIPS, "pichucalco", self.SIX, NOW, [], self.known))
+        self.assertIn("la salida con menos lluvia pronosticada es a las 12:00 p.m.", text)
+
+    def test_a_source_that_cannot_be_read_is_told(self):
+        self.known["sources"] = {"bulletins": {"late": True, "read_at": None}, "forecast": {"late": False, "read_at": NOW - HOUR}}
+        self.known["hours"] = forecast()
+        text = "\n".join(leaving.brief(TRIPS, "pichucalco", self.SIX, NOW, [], self.known))
+        self.assertIn("No he podido leer a Protección Civil: puede haber un cierre que no conozco.", text)
+        self.assertIn("no marca lluvia en tu camino.\nPronóstico del SMN leído hoy, a las 8:00 a.m.", text)
+
+    def test_a_message_that_cannot_be_prepared_says_so(self):
+        self.press(f"go:pichucalco:{self.AT}:h")
+        self.known["hours"] = {"pichucalco": "odd"}
+        self.bot.outlook = lambda: {}["sources"]
+        with self.assertLogs("tramo.bot", "ERROR"):
+            (_, text), = self.at(self.SIX - HOUR)
+        self.assertIn("No pude preparar el mensaje", text)
+
+    def test_every_trip_has_its_message_and_what_is_long_goes_in_parts(self):
+        self.known["hours"] = forecast(lambda town, hour: 60)
+        store = self.store
+        for trip in TRIPS.by_id:
+            store.toggle(1, trip)
+            store.add_departure(1, trip, self.SIX, self.SIX + 9 * HOUR, NOW)
+        told = [text for _, text in self.at(NOW)]
+        self.assertEqual(len(told), len(TRIPS.by_id))
+        for text in told:
+            self.assertRegex(text, r"^Sales a .+ mañana, a las 6:00 a\.m\., y llegas como a las? \d+:\d\d [ap]\.m\.: ")
+            self.assertIn("lluvia moderada en", text)
+        before = len(self.bot.api.sent)
+        shared = max(TRIPS._users, key=lambda s: len(TRIPS._users[s]))  # the stretch that most trips take
+        self.bot.deliver(store.add_notice(check(draft(section=shared, km_from=None), TRIPS, NOW)))
+        pieces = [text for _, text in self.bot.api.sent[before:]]
+        self.assertGreater(len(pieces), 1)
+        self.assertLessEqual(max(map(len, pieces)), 4096)  # Telegram's limit
+        for trip in TRIPS._users[shared]:
+            self.assertRegex(" ".join(pieces), rf"[Oo]tro camino a {TRIPS.by_id[trip]['name']}\b")
+
+    def test_who_leaves_now_is_told_now(self):
+        text = self.write("/start pichucalco_202612080930")
+        self.assertIn("Sales a Pichucalco hoy, a las 9:30 a.m., y llegas", text)
+        self.assertEqual(self.at(NOW + HOUR), [])
+        self.bot.deliver(self.store.add_notice(check(draft(), TRIPS, NOW)))
+        self.assertIn("Cierre total", self.bot.api.sent[-1][1])
+
+    def test_a_new_notice_reaches_who_is_on_the_way_and_nobody_after(self):
+        self.press(f"go:pichucalco:{self.AT}:h")
+        self.press(f"go:cintalapa:{self.AT}:h", chat=2)
+        self.at(self.SIX - HOUR)
+        self.bot.clock.time, before = self.SIX + HOUR, len(self.bot.api.sent)
+        self.bot.deliver(self.store.add_notice(check(draft(hours=48), TRIPS, NOW)))
+        (chat, text), = self.bot.api.sent[before:]
+        self.assertEqual((chat, "Tu viaje: Tuxtla a Pichucalco" in text), (1, True))
+        self.at(self.SIX + 6 * HOUR)
+        self.assertEqual(self.store.departures_of(1, 0), [])  # they arrived: nothing is kept
+        self.bot.deliver(self.store.add_notice(check(draft(hours=48, status="open"), TRIPS, NOW)))
+        self.assertEqual(len(self.bot.api.sent), before + 1)
+
+    def test_a_server_that_was_off_says_so(self):
+        for chat, until in ((1, self.SIX + 4 * HOUR), (2, self.SIX + HOUR)):
+            self.store.add_departure(chat, "pichucalco", self.SIX, until, self.SIX - HOUR)
+        late, missed = self.at(self.SIX + 2 * HOUR)
+        self.assertIn("Te escribo tarde", late[1])
+        self.assertIn("No pude escribirte antes de tu salida a Pichucalco", missed[1])
+
+    def test_a_failure_is_tried_again_and_who_blocked_the_bot_is_forgotten(self):
+        for chat in (1, 2):
+            self.press(f"go:pichucalco:{self.AT}:h", chat=chat)
+        self.bot.api.broken, self.bot.api.blocked = (1,), (2,)
+        with self.assertLogs("tramo.bot", "WARNING"):
+            self.assertEqual(self.at(self.SIX - HOUR), [])
+        self.bot.api.broken = self.bot.api.blocked = ()
+        self.assertEqual([chat for chat, _ in self.at(self.SIX - HOUR + 30)], [1])
+
+    def test_a_notice_that_did_not_arrive_is_sent_again_while_it_is_the_news(self):
+        self.store.toggle(1, "pichucalco")
+        self.bot.api.broken = (1,)
+        with self.assertLogs("tramo.bot", "WARNING"):
+            self.bot.deliver(self.store.add_notice(check(draft(), TRIPS, NOW)))
+            self.bot.deliver_again()
+        self.bot.api.broken = ()
+        self.bot.deliver_again()
+        self.bot.deliver_again()
+        self.assertEqual(len(self.bot.api.sent), 1)
+        self.bot.api.broken = (1,)
+        first = self.store.events()[0][0]
+        with self.assertLogs("tramo.bot", "WARNING"):
+            self.bot.deliver(self.store.add_notice(check(draft(status="one_lane", published_at=NOW - 60), TRIPS, NOW), first["event"]))
+        self.bot.api.broken = ()
+        self.store.add_notice(check(draft(status="open", published_at=NOW), TRIPS, NOW), first["event"])
+        self.bot.deliver_again()  # it is no longer the news
+        self.assertEqual(len(self.bot.api.sent), 1)
+
+    def test_changing_the_hour_replaces_it_and_there_is_a_limit(self):
+        for at in (self.AT, "202612090800"):
+            told = self.press(f"go:pichucalco:{at}:h")
+        self.assertIn("Cambié la salida que tenías mañana, a las 6:00 a.m.", told)
+        self.assertNotIn("Cambié", self.press("go:pichucalco:202612090800:n"))  # the same departure, told earlier
+        self.assertEqual([d["leave_at"] for d in self.store.departures_of(1, NOW)], [self.SIX + 2 * HOUR])
+        self.assertIn("Cambié la salida que tenías mañana, a las 8:00 a.m.", self.press("go:pichucalco:202612080930"))
+        self.press("go:pichucalco:202612090800:n")
+        for trip in ("palenque", "cintalapa", "tonala", "comitan"):
+            self.press(f"go:{trip}:{self.AT}:h")
+        self.assertIn("Ya tienes 5 salidas", self.press(f"go:tapachula:{self.AT}:h"))
+        self.assertIn("Listo", self.press("go:pichucalco:202612090700:h"))  # but one of them can change
+        self.assertEqual(len(self.store.departures_of(1, NOW)), 5)
+
+    def test_not_going_any_more_and_leaving_the_bot(self):
+        self.press(f"go:pichucalco:{self.AT}:h")
+        self.assertIn("Sales a Pichucalco mañana, a las 6:00 a.m. Te escribo mañana, a las 5:00 a.m.", self.write("/estado"))
+        self.assertIn("Todavía no sigues", self.press(f"no:pichucalco:{self.AT}"))
+        self.press(f"go:pichucalco:{self.AT}:h")
+        self.write("/baja")
+        self.assertEqual(self.at(self.SIX), [])
+
+    def test_the_warning_of_the_weather_service_is_in_every_answer(self):
+        self.known["front"] = {"url": self.SMN, "mentions": [{"day": "2026-12-09", "warning": "lluvias intensas en Chiapas"},
+                                                             {"day": "2026-12-10", "warning": None}]}
+        text = self.write("Pichucalco")
+        self.assertEqual(text.count("El SMN avisa"), 1)
+        self.assertIn("El SMN avisa para mañana: lluvias intensas en Chiapas.", text)
+
+    def test_invented_or_old_hours_do_nothing(self):
+        for at in ("", "x", "2026", "20261301", "202613450600", "202612080800", "202701090600", "２０２６１２０９０６００"):
+            for data in (f"go:pichucalco:{at}", f"go:pichucalco:{at}:h", f"go:pichucalco:{at}:luna", f"no:pichucalco:{at}"):
+                with self.subTest(data):
+                    self.press(data)
+                    self.assertEqual(self.store.departures_of(1, 0), [])
+
+    def test_the_longest_name_fits_in_a_button_and_in_a_link(self):
+        trip = max(TRIPS.by_id, key=len)
+        self.assertLessEqual(len(f"go:{trip}:{self.AT}:n".encode()), 64)
+        self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", f"{t}_{self.AT}") and "_" not in t for t in TRIPS.by_id))
+
+
 class Reading(unittest.TestCase):
     PAGES = {
         sources.BULLETINS: '<a href="https://example.test/boletines/2026/040" class="prensa-title" title="Lluvias">',
@@ -546,11 +762,7 @@ class PointsOfTheMap(unittest.TestCase):
 class Weather(unittest.TestCase):
     TRIP = TRIPS.usual("pichucalco")
     HERE = "07068"  # Pichucalco
-    MIDNIGHT = datetime(2026, 12, 8, tzinfo=CHIAPAS).timestamp()
-
-    def forecast(self, rain=lambda town, hour: 0, hours=48):
-        return {town: [{"at": self.MIDNIGHT + h * HOUR, "rain_chance": rain(town, h), "rain_mm": rain(town, h) / 10, "temp": 20,
-                        "sky": "", "wind": 5, "wind_from": 90, "humidity": 80} for h in range(hours)] for town in TRIPS.forecast_codes()}
+    MIDNIGHT, forecast = MIDNIGHT, staticmethod(forecast)
 
     def test_the_hour_that_counts_is_when_each_town_is_reached(self):
         options = departures(self.TRIP, self.forecast(lambda t, h: 90 if (t, h) == (self.HERE, 12) else 0),

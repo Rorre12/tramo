@@ -40,6 +40,16 @@ def call(method, **params):
         raise TelegramError(f"{method}: {type(error).__name__}") from None
 
 
+def parts(text, limit=4096):
+    """A long text as several messages, cut between paragraphs or, at least, between lines."""
+    found = []
+    while len(text) > limit:
+        cut = next((at for at in (text.rfind("\n\n", 1, limit), text.rfind("\n", 1, limit)) if at > 0), limit)
+        found.append(text[:cut])
+        text = text[cut:].lstrip("\n")
+    return [*found, text]
+
+
 def send(chat_id, text, **options):
     return call("sendMessage", chat_id=chat_id, text=text, **options)
 
