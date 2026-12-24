@@ -4,14 +4,15 @@ import threading
 import time
 from datetime import datetime
 
-from tramo import civil, claims, reports, sources
+from tramo import civil, claims, instagram, reports, sources
 from tramo.config import CHIAPAS
-from tramo.press import OUTLETS, Press, marks
+from tramo.press import NEWS, OUTLETS, Press, marks
 from tramo.same import place_of
 
 log = logging.getLogger("tramo.readers")
 MINUTE, HOUR, DAY = 60, 3600, 86400
-SOURCES = {"forecast": ("Pronóstico por hora del SMN", 3 * HOUR),  # first, because the page is waiting for the rain
+SOURCES = {"instagram": ("Instagram de Protección Civil", 2 * MINUTE),  # first, because one post can be enough to publish
+           "forecast": ("Pronóstico por hora del SMN", 3 * HOUR),  # and then this, because the page is waiting for the rain
            "bulletins": ("Comunicados de Protección Civil", 15 * MINUTE),
            "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE),
            "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR),
@@ -31,8 +32,10 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 
 
 class Readers:
-    def __init__(self, store, trips, clock, fetch=sources.fetch):
+    def __init__(self, store, trips, clock, fetch=sources.fetch, posts=None):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
+        self.posts = posts or (instagram.connected() if fetch is sources.fetch else None)  # how to ask for the posts of Civil Protection
+        self.sources = {key: source for key, source in SOURCES.items() if key != "instagram" or self.posts}
         # One outlet that hangs makes all of them wait, so here the patience is short. An invented page needs no rest.
         self.press = (Press(trips, lambda url: sources.fetch_new(url)[0], time.sleep, sources.fetch_new) if fetch is sources.fetch else
                       Press(trips, fetch, lambda seconds: None))
@@ -41,9 +44,8 @@ class Readers:
         self.hurry = lambda: False  # whether a closure waits for one more voice
         self.edition, self.hours, self.front, self.flows = 0, {}, None, []
         self.bulletins, self.stations, self._listed = [], [], (None, [])
-        self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in SOURCES.items()}
-        self._next, self._failures = dict.fromkeys(SOURCES, 0), dict.fromkeys(SOURCES, 0)
-        self._tried = dict.fromkeys(SOURCES, 0)
+        self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in self.sources.items()}
+        self._next, self._failures, self._tried = (dict.fromkeys(self.sources, 0) for _ in range(3))
         self._stop, self._busy, self._since = threading.Event(), threading.Lock(), clock.now()
         self._recall()
 
@@ -73,6 +75,9 @@ class Readers:
         except sources.SourceChanged as reason:
             error = "La página cambió: hay que revisarla a mano."
             log.warning("%s: %s", key, reason)
+        except instagram.KeyRefused as reason:
+            error = "Meta ya no acepta la llave: hay que conectar la cuenta otra vez."
+            log.warning("%s: %s", key, reason)
         except Exception as reason:
             error = "No respondió."
             log.warning("%s: %r", key, reason)
@@ -81,6 +86,13 @@ class Readers:
         self._next[key] = now + (min(every, RETRY * 2 ** (self._failures[key] - 1)) if error else every)
         self.status[key].update(error=error, **({} if error else {"read_at": now}))
         self.store.add_reading(key, now, time.monotonic() - began, error)
+
+    def read_instagram(self):
+        """The new posts of Civil Protection. Only what they say about a road is kept."""
+        now = self.clock.now()
+        for post in instagram.parse(self.posts()):
+            if now - post["at"] < NEWS and not self.store.has_article(post["url"]):
+                self.store.add_article(instagram.understand({**post, "at": min(post["at"], now)}, self.trips))
 
     def read_bulletins(self):
         listed = sources.parse_bulletin_list(self.fetch(sources.BULLETINS).decode("utf-8"))
@@ -174,10 +186,10 @@ class Readers:
         """Read some sources now or, without names, the ones whose time has come."""
         with self._busy:
             now, hurry = self.clock.now(), self.hurry()
-            keys = keys or [k for k in SOURCES if self._due(k, now, hurry)]
+            keys = keys or [k for k in self.sources if self._due(k, now, hurry)]
             for key in keys:
                 self._attempt(key)
-            if {"press", "bulletins"} & set(keys):
+            if {"instagram", "press", "bulletins"} & set(keys):
                 try:
                     self.news()
                 except Exception:  # a text that nobody could imagine must not stop the readers

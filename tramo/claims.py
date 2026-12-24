@@ -22,7 +22,8 @@ SENTENCE = re.compile(r"(?<=[.!?…;])\s+(?=[\"“«¿¡(#]*(?:[A-ZÁÉÍÓÚÑ]
 WAY = r"(?:circulacion|transito|trafico|paso|carretera|autopista|tramo|camino|via|vialidad|libramiento|puente)"
 OPEN = re.compile(
     rf"\breabr(?:e|en|io|ieron)\b|\breabiert[oa]|\breapertura\b|\bya hay paso\b|\blevanta(?:n|ron) (?:el|los) bloqueo|"
-    rf"\bopera con normalidad|\bcirculacion (?:normal|libre)\b|\bpaso (?:libre|liberado|abierto)\b|\blibera(?:n|ron) (?:la|el) |"
+    rf"\bopera con normalidad|\bcirculacion (?:normal|libre)\b|\bpaso (?:libre|liberado|abierto)\b|\blibera(?:n|ron) (?:la|el|ambos|los|todos los) |"
+    rf"\blibre (?:la|el) {WAY}\b|\b{WAY} ?liberad[oa]\b|\breapertur(?:a|o|aron) (?:la|el)\b|\b{WAY}\b[^.;]{{0,40}}\b(?:totalmente|completamente) (?:despejad|liberad|abiert)[oa]|"
     rf"\brestablecimiento de (?:la )?circulacion|\brestablec(?:e|en|io|ieron|iendo)(?:se)?\b[^.;]{{0,30}}\b{WAY}\b|"
     rf"\b(?:se|fue|quedo|queda|ha sido)\b(?: \w+)?,? (?:reanud|normaliz|liber|restablec)(?:a|o|ada|ado|ida|ido|e|io)\b[^.;]{{0,40}}\b{WAY}\b|"
     rf"\b{WAY}\b[^.;]{{0,90}}\b(?:fue|quedo|queda|ha sido) (?:liberad|restablecid|reabiert|abiert|reanudad|normalizad)[oa]")
@@ -30,12 +31,15 @@ ONE_LANE = re.compile(
     r"\bun(?: solo)? carril\b|\bpaso (?:provisional|alternado|intermitente|parcial|controlado)|\b(?:circulacion|transito) (?:alternad[oa]|intermitente|parcial)|"
     r"\bde (?:manera|forma) (?:intermitente|alternada|parcial)|\breduccion de (?:un )?carril|\bmedia calzada|\bcierre parcial|\bparcialmente\b|\bobstruccion parcial")
 CLOSED = re.compile(
-    rf"\bcierres? (?:total|de (?:la |una )?(?:circulacion|carretera|autopista|via\w*|camino)|a la circulacion|carreter|vial|preventiv|en )|\bcierran\b|\bcierra\b|\bcerraron\b|"
+    rf"\bcierres? (?:total|de (?:la |una )?(?:circulacion|carretera|autopista|via\w*|camino)|a la circulacion|carreter|vial|preventiv|en )|\bcorte (?:\w+ )?(?:de |a |en )(?:la )?{WAY}\b|\bcierran\b|\bcierra\b|\bcerraron\b|"
     rf"\bcierre\b|\bcerro\b|\bcerrad[oa]s?\b|\b(?:sin|no hay|nulo) paso\b|\bincomunicad[oa]s?\b|"
     rf"\b{WAY}\b[^.;]{{0,60}}\b(?:suspendid|interrumpid|bloquead|obstruid|impedid)[oa]s?\b|"
     rf"\b(?:suspend|interrump|bloque|obstru|impid|imposibilit)(?:e|en|io|ieron|ido|ida|a|an|o|aron|ada|ado|eo|eos|ye|yo|yen|yeron|ia|ian|iendo|ando)\b[^.;]{{0,60}}\b{WAY}\b|"
     rf"\bbloqueos? (?:carreter|en |sobre )|\bsuspension (?:\w+ )?(?:de |del )(?:la )?{WAY}\b")
 STATUS = ("one_lane", ONE_LANE), ("open", OPEN), ("closed", CLOSED)
+# What was in the way and is not any more: "retiró la tierra que obstruía medio carril"
+SOLVED = re.compile(r"\b(?:retir(?:o|aron|ada|ado|adas|ados)|removi(?:o|eron)|limpi(?:o|aron)|despej(?:o|aron)|quit(?:o|aron))\b[^.;]{0,120}\bque "
+                    r"(?:\w+ )?(?:obstru|bloque|imped|interrump|invad|cerra|cubr|afecta)\w*")
 CAUSES = {
     "slide": r"derrumb|desliza|deslizo|deslave|desgaj|caida de (?:rocas|piedras|material|un arbol)|\brocas\b|\btalud|remocion de",
     "sink": r"hundimi|hundi[oe]|socav|colaps|\bgrieta|agriet|\bcedio|\bcedieron|fractura",
@@ -54,8 +58,9 @@ MAYBE = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|en caso de|posibles?|pr
                    r"convoc\w+|amena[zc]\w+|habra|simulacros?|cero|reducci\w+ (?:de|en)|si hay|cuando)\W+(?:[\w+]+\W+){0,6}$")
 TIGHT = re.compile(r"\b(?:evitar|respetar|atender|sin(?! embargo)|ni|exige\w*|exigir|amenazan?)\W+(?:\w+\W+){0,2}$")
 NOT_YET = re.compile(r"\b(?:mientras|hasta|cuando|para|a fin de|aun no|todavia no|no|sin que|una vez|esperan?|buscan?|podr\w+|permit\w+)\W+(?:\w+\W+){0,4}$")
+DENIED = re.compile(r"\bno (?:se |ha |han |esta |estan )?$")  # "el vehículo no obstruye la circulación"
 NOT_THIS = re.compile(r"\b(?:les|le|nos|al)\W+$")  # "les bloqueó el paso", "al cierre de junio"
-DREADED = re.compile(r"\b(?:evit\w+|preven\w+|riesgos?|posibles?|futur[oa]s?|nuevos)\W+(?:\w+\W+){0,4}$")
+DREADED = re.compile(r"\b(?:evit\w+|preven(?!tiv)\w+|riesgos?|posibles?|futur[oa]s?|nuevos)\W+(?:\w+\W+){0,4}$")
 LATER = re.compile(r"\W*(?:[\w+]+\W+){0,12}?a partir de (?:las|este|el|manana)")
 FEARED = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|podran?|en caso de|posibles?|probab\w+|riesgo|se recomienda|recomendaci\w+|pronostic\w+|preve[n]?|prevenir|evitar|vigila\w*|susceptib\w+|simulacro\w*)\b")
 LONG_AGO = re.compile(r"\bhace (?:\w+ ){1,3}(?:anos?|meses|semanas)|durante (?:los|las) ultim|en los ultimos|cada (?:ano|temporada)|en temporada de|aniversario|desde hace|en su momento|tras varias|durante ese mismo|\bhan? (?:sido )?(?:registrad|enfrentad)o")
@@ -96,6 +101,9 @@ SNAP_M = 3000      # a town further than this from the road is not where it happ
 EITHER = 1.3       # another way that takes less than this many times the usual one can also be what the text means
 STRETCH_M = 45000  # between two towns further apart than this, a notice says nothing useful
 WALK_MIN = 100     # how far the way between two towns is looked for
+HEADING = 6        # words: a line this short above the place is about it
+QUIET = 2          # sentences without a place after which a state is not of the last one, and if the text only has one place
+QUIET_ALONE = 5
 STALE = 3          # days: what a text says of an older day is a memory
 
 
@@ -422,10 +430,12 @@ def apart(a, b, trips):
 
 def _status(text):
     """(state of the road that a sentence declares, whether it says that it is still so)."""
+    if SOLVED.search(text) and not STILL.search(text) and not ONE_LANE.search(text):
+        return "open", False
     for status, pattern in STATUS:
         for at in pattern.finditer(text):
             before = re.split(r"[;:]", text[:at.start()])[-1]
-            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or LATER.match(text[at.end():]):
+            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or status == "closed" and DENIED.search(before) or LATER.match(text[at.end():]):
                 continue
             return status, bool(STILL.search(text))
     return None, False
@@ -528,23 +538,23 @@ def _join(claim, facts):
 def read(title, body, at, trips):
     """The claims of a text published at `at`: [{status, causes, kms, pieces, how, who, day, text...}, ...]."""
     world, today = map_of(trips), local(at).date()
-    claims, last, quiet = [], None, 0
+    claims, last, quiet, heading = [], None, 0, None
     for facts in (f for s in [title or ""] + sentences(body) for f in _halves(s, today, world)):
         if not facts:
             last = None
             continue
+        if not claims and facts["status"] in ("closed", "one_lane", "open") and not _placed(facts) and not facts["towns"] and len(facts["text"].split()) <= HEADING:
+            heading = facts["status"]  # "CIERRE TOTAL", and the place in the next line
         if _placed(facts) and (facts["road_words"] or facts["pairs"]):
             twin = next((c for c in reversed(claims) if _same_spot(c, facts, world)), None)
             if twin:
                 _join(twin, facts)
                 last = twin
-            elif facts["status"] or facts["causes"]:
+            else:  # it may only be the place, and what happened there comes next: without a state it is left out at the end
                 last = facts
                 claims.append(last)
-            else:
-                last = None
             quiet = 0
-        elif last and quiet < 2 and facts["status"] and facts["road_words"] and not facts["another"] and (
+        elif last and quiet < (QUIET if len(claims) > 1 else QUIET_ALONE) and facts["status"] and facts["road_words"] and not facts["another"] and (
                 not facts["towns"] or set(facts["towns"]) & {*last["towns"], *(n for p in last["pairs"] for n in p)}):
             _join(last, facts)
             quiet += 1
@@ -555,6 +565,8 @@ def read(title, body, at, trips):
             quiet += 1
     everyone = [who for who, words in WHO.items() if words.search(lower(f"{title}. {body}"))]
     found = []
+    if heading and claims and not claims[0]["status"]:
+        claims[0]["status"] = heading
     for claim in claims:
         if not claim["status"]:
             continue

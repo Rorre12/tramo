@@ -101,7 +101,7 @@ def brief(trips, trip, leave_at, now, events, outlook):
         lines.append("Sin avisos de ese camino. Eso no quiere decir que esté abierto.")
     lines += [quoted(b) for b in civil.said(outlook.get("bulletins", []), trips, [way], now)]
     sources = outlook["sources"]
-    if sources and sources["bulletins"]["late"]:
+    if sources and any(sources[key]["late"] for key in ("bulletins", "instagram") if key in sources):
         lines.append("No he podido leer a Protección Civil: puede haber un cierre que no conozco.")
     lines.append("")
 

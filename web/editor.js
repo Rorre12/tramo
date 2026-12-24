@@ -167,7 +167,7 @@ $('invite').addEventListener('click', async () => {
     say('Ábrelo en el teléfono que va a publicar y presiona Iniciar. Sirve una vez y dura 15 minutos.')
   } catch (error) { say(error.message) }
 })
-$('alone').addEventListener('change', () => act(() => api('/editor/alone', { on: $('alone').checked }), r => r.alone ? 'Lo que digan varias fuentes se publica solo.' : 'Todo espera a que lo revises.'))
+$('alone').addEventListener('change', () => act(() => api('/editor/alone', { on: $('alone').checked }), r => r.alone ? 'Lo que esté confirmado se publica solo.' : 'Todo espera a que lo revises.'))
 /** What an authority posted, pasted as it is. It fills what it understands and says what is missing. */
 $('read').addEventListener('click', async () => {
   const text = $('post').value.trim()

@@ -1,7 +1,8 @@
 """Read an official post that the editor pastes or forwards: where, what happened and its link.
 
-Civil Protection announces the urgent closures on Facebook, which has no feed that a program can read. So
-a person brings the post and this fills in the form. Nothing is published until that person confirms it.
+Tramo reads by itself what Civil Protection posts on Instagram. What others announce on Facebook or X, a town or the
+highway police, has no feed that a program can read: a person brings the post and this fills in the form. Nothing is
+published until that person confirms it.
 """
 import re
 

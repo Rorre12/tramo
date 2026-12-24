@@ -277,7 +277,7 @@ class Newsroom:
         """What Tramo did by itself, or what it asks, to every editor."""
         if what == "publish":
             links = "\n".join(dict.fromkeys(v["url"] for v in item["voices"]))
-            text, keyboard = (f"{self._summary('Lo publiqué solo', item)}\n\nLo comprobé con {len(item['voices'])} fuentes distintas:\n{links}",
+            text, keyboard = (f"{self._summary('Lo publiqué solo', item)}\n\n{f"Lo comprobé con {len(item['voices'])} fuentes distintas" if len(item['voices']) > 1 else 'Lo dice la autoridad, con el lugar exacto'}:\n{links}",
                               keys([("Retirar por error", f"wd:ask:{item['id']}")]))
         else:
             text, keyboard = self.question(item)

@@ -1,5 +1,5 @@
 // How Tramo runs on Railway. `railway config plan` shows what would change and `railway config apply` does it.
-// The keys are not here: TRAMO_DATA=/data, TELEGRAM_BOT_TOKEN and TRAMO_EDITOR_PASSWORD are set with `railway variable set`.
+// The keys are not here: TRAMO_DATA=/data, TELEGRAM_BOT_TOKEN, TRAMO_EDITOR_PASSWORD, INSTAGRAM_ID and INSTAGRAM_TOKEN are set with `railway variable set`.
 import { defineRailway, project, service, volume } from "railway/iac";
 
 export default defineRailway(() => {

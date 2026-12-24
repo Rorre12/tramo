@@ -14,7 +14,7 @@ HOUR = 3600
 # How long an expired notice stays on screen as "nobody has confirmed it is over".
 UNCONFIRMED_FOR = 72 * HOUR
 
-SOCIAL = ("facebook.com", "x.com", "twitter.com")
+SOCIAL = ("facebook.com", "instagram.com", "x.com", "twitter.com")
 SOURCES = {
     "pc": ("Protección Civil Chiapas", ("proteccioncivil.chiapas.gob.mx", *SOCIAL)),
     "gn": ("Guardia Nacional Carreteras", ("gob.mx", *SOCIAL)),
@@ -181,7 +181,7 @@ def message(notice, trips, mine, replay=False, events=()):
               f"Lo dice: {says(notice)}, {spoken_time(notice['published_at'])}",
               *(dict.fromkeys(v["url"] for v in notice["voices"]) or [notice["url"]])]
     if notice["auto"]:
-        lines.append("Tramo lo publicó solo, porque varias fuentes dicen lo mismo.")
+        lines.append(f"Tramo lo publicó solo, {'porque varias fuentes dicen lo mismo' if len(notice['voices']) > 1 else 'con lo que publicó la autoridad'}.")
     if notice["status"] != "open":
         lines.append(f"Vale hasta: {spoken_time(notice['expires_at'])}")
     if notice["status"] == "closed":

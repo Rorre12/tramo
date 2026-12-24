@@ -167,9 +167,9 @@ function swap(node, text) {
 }
 /** What has not been read for too long, in words. It is always told: without a reading, silence says even less. */
 function unread() {
-  const since = s => s.read_at ? ` desde ${ago(s.read_at, board.now)}` : '', { bulletins, forecast, fronts } = board.sources
+  const since = s => s.read_at ? ` desde ${ago(s.read_at, board.now)}` : '', { bulletins, forecast, fronts, instagram } = board.sources, pc = [instagram, bulletins].find(s => s?.late)
   return board.replay ? {} : {
-    bulletins: bulletins.late && `No hemos podido leer a Protección Civil${since(bulletins)}. Puede haber un cierre que no conocemos.`,
+    bulletins: pc && `No hemos podido leer ${pc === instagram ? 'el Instagram de' : 'a'} Protección Civil${since(pc)}. Puede haber un cierre que no conocemos.`,
     forecast: forecast.late && `No hemos podido leer el pronóstico del SMN${since(forecast)}.${forecast.read_at ? ' La lluvia que ves es de esa lectura.' : ''}`,
     fronts: fronts.late && `No hemos podido leer el aviso de frentes fríos del SMN${since(fronts)}.`,
   }
@@ -343,8 +343,8 @@ async function askShare() {
 }
 /** Until when is known what the page says. */
 function readings() {
-  const { bulletins, forecast } = board.sources, at = s => s.read_at ? when(s.read_at, board.now) : 'todavía no'
-  $('read').textContent = board.replay ? '' : dot(`Última lectura de Protección Civil: ${at(bulletins)}`) + ' ' + dot(`Del pronóstico: ${at(forecast)}`)
+  const { bulletins, forecast, instagram } = board.sources, at = s => s.read_at ? when(s.read_at, board.now) : 'todavía no'
+  $('read').textContent = board.replay ? '' : dot(`Última lectura de Protección Civil: ${at(instagram ?? bulletins)}`) + ' ' + dot(`Del pronóstico: ${at(forecast)}`)
 }
 /** The notice of the SMN, with its own words. */
 function cold(front) {

@@ -25,6 +25,7 @@ RECENT = 6 * HOUR      # an outlet that spoke this long before the newest one sa
 COPY_ARTICLE, COPY_CLAIM = .35, .65
 COPY_WORDS = 12        # groups of words that two texts need for a copy to be told
 EXACT = ("km", "site")
+SHORT_M = 5000         # "from km 80 to 84" is still an exact place; "from km 10 to 50" is not
 RELATED = [{"slide", "sink"}, {"slide", "flood"}, {"sink", "flood"}, {"crash", "spill"}, {"slide", "works"}, {"sink", "works"}]
 # Bits of evidence before the evolution: what somebody who knows the roads would say.
 START = {
@@ -253,8 +254,10 @@ def verdict(voices, now, world, known=None, place=None):
     """What to do with an event: {"do": "publish", "ask" or "wait", "status", "place", "voices", "why"}.
 
     An event is published by itself with two voices if one of them is an authority or quotes it by its name, and with
-    three if nobody does, and two of them have to agree on the place. To say that a road is open again takes one more, because to be wrong there puts someone on a
-    road that is closed. `known` is what is already published: {"status", "at"}. Only newer voices can change it.
+    three if nobody does, and two of them have to agree on the place. A post of the authority itself is enough alone
+    if it gives the kilometre: a long stretch would close on the map what is open. To say that a road is open again
+    takes one more, because to be wrong there puts someone on a road that is closed. `known` is what is already
+    published: {"status", "at"}. Only newer voices can change it.
 
     With too few voices a person is asked, if one of them quotes an authority or if they tell a closure and where it is.
     On 8 December the first outlet spoke 23 minutes after Civil Protection and quoted nobody; the second, hours later.
@@ -262,7 +265,7 @@ def verdict(voices, now, world, known=None, place=None):
     said = [g for g in independent(latest([v for v in voices if now - v["at"] <= WINDOW]))]
     if known:
         said = [g for g in ([v for v in g if v["at"] > known["at"]] for g in said) if g]
-    heads = [max(g, key=lambda v: v["at"]) for g in said]
+    heads = [max(g, key=lambda v: (v.get("live", False), v["at"])) for g in said]  # its page gives the day of a bulletin and not the hour
     if not heads:
         return {"status": known and known["status"], "place": None, "voices": [], "all": [], "need": 0, "count": 0, "do": "wait", "why": "known"}
     newest = max(v["at"] for v in heads)
@@ -273,7 +276,8 @@ def verdict(voices, now, world, known=None, place=None):
     status = status if says[status] else "caution"
     mine = [v for v in heads if v["status"] == status and newest - v["at"] <= FRESH]
     named, official = any(v["official"] or v["who"] for v in mine), any(v["official"] for v in mine)
-    need = (2 if named else 3) + (status == "open" and not official)
+    alone = status != "open" and any(v.get("live") and v["how"] == "km" and length(v["pieces"]) <= SHORT_M for v in mine)
+    need = 1 if alone else (2 if named else 3) + (status == "open" and not official)
     place, sure = (place, True) if place else place_of(heads, world)
     result = {"status": status, "place": place, "voices": mine, "all": heads, "need": need, "count": len(mine)}
     if known and status in (known["status"], "caution"):

@@ -343,7 +343,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 
     @app.post("/api/editor/alone", dependencies=[Depends(editor)])
     def publish_alone(form: Alone):
-        """Whether what several sources say is published without asking."""
+        """Whether what is sure enough is published without asking."""
         desk.alone = form.on
         return {"alone": desk.alone}
 
@@ -383,7 +383,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def check_sources():
         if replay:
             raise HTTPException(409, "En la repetición no se leen las fuentes de hoy.")
-        readers.check("bulletins", "stations", "fronts")
+        readers.check(*(key for key in ("instagram", "bulletins", "stations", "fronts") if key in readers.sources))
         return readers.state()
 
     @app.post("/api/replay/advance", dependencies=[Depends(editor)])

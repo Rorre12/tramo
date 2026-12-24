@@ -1,4 +1,4 @@
-"""Where a notice is published: from the panel, from Telegram or, when several sources agree, by itself.
+"""Where a notice is published: from the panel, from Telegram or, when what was read is enough, by itself.
 
 What is published by itself says so, quotes every source with its link and reaches the editors with a button to
 withdraw it. What is not sure enough waits for one of them as a draft.
@@ -7,13 +7,13 @@ import logging
 import threading
 from collections import Counter
 
-from tramo import claims, same
+from tramo import claims, instagram, same
 from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, board, check, quoting, spot
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
 
 log = logging.getLogger("tramo.desk")
-OFFICIAL = {"pc": "Protección Civil Chiapas"}  # what the readers bring from the pages of the authorities
+OFFICIAL = dict.fromkeys(("pc", instagram.OUTLET), "Protección Civil Chiapas")  # what the readers bring from the authorities themselves
 LASTS = 12             # hours that a notice without a time limit is good for
 HUNT = 4 * HOUR        # how long a closure that one more voice would confirm makes Tramo read more often
 RENEW = 6 * HOUR       # with less than this left, new voices that say the same make it last longer
@@ -30,13 +30,16 @@ def told(status, voices):
     cause = max(causes, key=causes.get, default=None)
     because = f" por {BECAUSE[cause]}" if cause and status != "open" else ""
     start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, STATUSES[status])
-    return f"{start}{because}, según {quoting(voices, True)}."
+    said = [{**v, "who": []} for v in voices] if any(v["official"] for v in voices) else voices  # it does not quote itself
+    return f"{start}{because}, según {quoting(said, True)}."
 
 
-def doubt(why, voices):
+def doubt(why, voices, status=None):
     """Why Tramo asks instead of publishing."""
     if why != "few":
         return WHY[why]
+    if all(v["official"] for v in voices):
+        return "Solo lo dice Protección Civil, " + ("y una reapertura necesita que alguien más la confirme." if status == "open" else "y le falta el kilómetro exacto o la hora.")
     many = f"Lo dicen {len(voices)} fuentes" if len(voices) > 1 else "Solo lo dice una fuente"
     return f"{many}." if any(v["official"] or v["who"] for v in voices) else f"{many} y no {'citan' if len(voices) > 1 else 'cita'} a ninguna autoridad."
 
@@ -75,7 +78,7 @@ class Desk:
 
     @property
     def alone(self):
-        """Whether what several sources say is published without asking."""
+        """Whether what is sure enough is published without asking."""
         return self.store.kept("alone")[1] is not False
 
     @alone.setter
@@ -104,7 +107,7 @@ class Desk:
                 if settled.get(key, {}).get("notice") in gone:
                     continue
                 found.append({**claim, "key": key, "article": article["key"], "article_marks": article["marks"], "at": article["at"],
-                              "outlet": article["outlet"], "owner": outlet.owner if outlet else article["outlet"], "official": not outlet,
+                              "outlet": article["outlet"], "owner": outlet.owner if outlet else article["outlet"].split(":")[0], "official": not outlet, "live": article["outlet"] == instagram.OUTLET,
                               "name": outlet.name if outlet else OFFICIAL[article["outlet"]], "url": article["key"].split("#")[0]})
         return found
 
@@ -132,7 +135,7 @@ class Desk:
         return best[1]
 
     def gather(self):
-        """Look at everything that was read: publish what several sources say and ask about the rest.
+        """Look at everything that was read: publish what is sure enough and ask about the rest.
 
         Returns what it did: [("publish", notice), ("renew", notice), ("ask", draft), ...]
         """
@@ -206,7 +209,7 @@ class Desk:
                 self.store.close_draft(waiting)
             return "renew" if event["do"] == "wait" else "publish", notice
         title = f"{STATUSES[event['status']]}: {self.trips.where(*spot(form)) if place else self._around(event['voices'])}"
-        body = f"{form['text']} {doubt(why, event['voices'])}"
+        body = f"{form['text']} {doubt(why, event['voices'], event['status'])}"
         if waiting:
             if (draft := self.store.draft(waiting)) and draft["open"]:  # it was already asked: only what it says changes
                 self.store.change_draft(waiting, title, body, at, form)
