@@ -9,6 +9,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400;500;600;700;800&amp;display=swap">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
 <link rel="alternate" type="application/atom+xml" title="Avisos oficiales de las carreteras de Chiapas" href="api/notices.atom">
 <link rel="modulepreload" href="scene.js">
@@ -41,6 +42,7 @@
   <section class="hours" id="hours" aria-label="Hora de salida"></section>
   <div class="body" id="body" tabindex="-1"></div>
 </section>
+<dialog class="card" id="card" aria-labelledby="card-title"></dialog>
 <dialog class="picker" id="picker" aria-labelledby="picker-title"></dialog>
 <div class="sr" id="spoken" role="status"></div>
 <noscript><p class="plain">Tramo necesita JavaScript. Los avisos también llegan por Telegram, y los oficiales están en la página de Protección Civil de Chiapas.</p></noscript>

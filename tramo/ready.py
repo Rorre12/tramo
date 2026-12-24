@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import Request, Response
 from fastapi.staticfiles import StaticFiles
 
-TEXTS = {".js", ".mjs", ".css", ".html", ".svg", ".json", ".txt"}
+TEXTS = {".webmanifest", ".js", ".mjs", ".css", ".html", ".svg", ".json", ".txt"}
 
 
 def written(data):

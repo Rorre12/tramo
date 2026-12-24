@@ -38,6 +38,7 @@ const ICONS = { // Lucide, ISC licence
   no_way: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.500c.4 0 .9-.1 1.300-.2"/><path d="M5.200 5.200A3.500 3.530 0 0 0 6.500 12H12"/><path d="m2 2 20 20"/><path d="M21 15.300a3.500 3.500 0 0 0-3.300-3.300"/><path d="M15 5h-4.300"/><circle cx="18" cy="5" r="3"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   satellite: '<path d="m13.500 6.500-3.148-3.148a1.205 1.205 0 0 0-1.704 0L6.352 5.648a1.205 1.205 0 0 0 0 1.704L9.500 10.500"/><path d="M16.500 7.500 19 5"/><path d="m17.500 10.500 3.148 3.148a1.205 1.205 0 0 1 0 1.704l-2.296 2.296a1.205 1.205 0 0 1-1.704 0L13.500 14.500"/><path d="M9 21a6 6 0 0 0-6-6"/><path d="M9.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l4.296-4.296a1.205 1.205 0 0 0 0-1.704l-2.296-2.296a1.205 1.205 0 0 0-1.704 0z"/>',
+  signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
   frame: '<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>',
 }
 
@@ -88,6 +89,7 @@ export async function api(path, body) {
     const detail = typeof data.detail === 'string' ? data.detail : 'Revisa los datos del formulario.'
     throw Object.assign(new Error(detail), { status: response.status })
   }
+  if (response.headers.get('X-Tramo-Saved')) data.saved = true // it comes from the phone and not from the server
   return data
 }
 

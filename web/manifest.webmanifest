@@ -1,0 +1,11 @@
+{
+  "name": "Tramo: tu viaje por carretera en Chiapas",
+  "short_name": "Tramo",
+  "lang": "es-MX",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0d3b37",
+  "theme_color": "#0d3b37",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

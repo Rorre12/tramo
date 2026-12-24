@@ -3,6 +3,7 @@
 `python -m tramo.server` starts it; add `--replay` for the 8 December closure.
 """
 import argparse
+import html
 import logging
 import mimetypes
 import secrets
@@ -12,7 +13,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
@@ -34,11 +35,13 @@ FRESH = 300  # seconds that the rain of a trip is good for everybody: it is by h
 TILES = "https://tiles.openfreemap.org"
 RELIEF = "https://s3.amazonaws.com/elevation-tiles-prod/"
 MAPS = f"{TILES} {RELIEF} {GIBS}/"
-CSP = (f"default-src 'self'; connect-src 'self' {MAPS}; img-src 'self' data: blob: {MAPS}; "
+LETTERS = "https://fonts.googleapis.com https://fonts.gstatic.com"  # also asked for by what keeps the page without a connection
+CSP = (f"default-src 'self'; connect-src 'self' {MAPS} {LETTERS}; img-src 'self' data: blob: {MAPS}; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
        "worker-src 'self' blob:; frame-ancestors 'none'")
 for ending in (".js", ".mjs"):  # Windows gives them other names, or none
     mimetypes.add_type("text/javascript", ending)
+mimetypes.add_type("application/manifest+json", ".webmanifest")
 
 
 class SafeHeaders:
@@ -179,7 +182,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """Notices and reports on screen, and the state of the trips that have a notice."""
         now = clock.now()
         return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
-                "front": front(), **board(store, trips, now)}
+                "front": front(), "address": setting("TRAMO_URL").rstrip("/") or None, **board(store, trips, now)}
 
     @app.get("/api/notices")
     def get_notices():
@@ -233,11 +236,13 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     @app.get("/api/trips/{trip}")
     def get_trip(request: Request, trip: str = Depends(known)):
         """The ways to a place: the usual one, the detour if it is closed and the really different ones.
-        Each with its state, its relief and the rain that waits at every town, by departure hour."""
+        Each with its state, its relief, the rain that waits at every town, by departure hour, where no company
+        guarantees signal and the large rivers with more water than usual."""
         now, events, version = seen()
         return ready.answer(request, f"trip {trip}", version, lambda: {
             **{k: trips.by_id[trip][k] for k in ("id", "name", "region", "lon", "lat")}, "ways": [
-                {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now)}
+                {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now),
+                 "rivers": trips.rivers.rising(way["steps"], trips.lengths, readers.flows, now)}
                 for way in trips.options(trip, closed(events))]})
 
     @app.get("/api/trips/{trip}/find")
@@ -351,6 +356,24 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     @app.get("/editor", include_in_schema=False)
     def editor_page():
         return FileResponse(WEB / "editor.html")
+
+    @app.head("/a/{trip}", include_in_schema=False)
+    @app.get("/a/{trip}", include_in_schema=False)
+    def invitation(request: Request, trip: str = Depends(known)):
+        """The link that people pass on. The chat reads its title and its picture, and who opens it goes to the trip.
+        It never says how the road is: chats keep the card of a link for days."""
+        name, here = html.escape(trips.by_id[trip]["name"]), html.escape(address(request))
+        title, text = f"De Tuxtla a {name}: míralo antes de salir", "Los avisos oficiales, la lluvia a la hora en que pasas y los otros caminos."
+        return HTMLResponse(f"""<!doctype html>
+<html lang="es-MX"><head><meta charset="utf-8"><title>{title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="{text}">
+<meta property="og:type" content="website"><meta property="og:site_name" content="Tramo"><meta property="og:locale" content="es_MX">
+<meta property="og:title" content="{title}"><meta property="og:description" content="{text}">
+<meta property="og:url" content="{here}/a/{trip}"><meta property="og:image" content="{here}/preview.jpg">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<meta http-equiv="refresh" content="0; url=../#{trip}"></head>
+<body><p><a href="../#{trip}">{title}</a></p></body></html>""")
 
     app.mount("/", Files(ready, directory=WEB), name="web")
     return app

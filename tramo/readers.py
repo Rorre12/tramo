@@ -11,7 +11,8 @@ log = logging.getLogger("tramo.readers")
 MINUTE, HOUR, DAY = 60, 3600, 86400
 SOURCES = {"forecast": ("Pronóstico por hora del SMN", 3 * HOUR),  # first, because the page is waiting for the rain
            "bulletins": ("Comunicados de Protección Civil", 30 * MINUTE),
-           "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE)}
+           "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE),
+           "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR)}
 RETRY = 5 * MINUTE     # after a failure; twice as long after each one in a row
 STILL_GOOD = DAY       # how old what was kept can be: the forecast covers more than four days
 LOG_LASTS = 30 * DAY
@@ -21,7 +22,7 @@ LATEST = 5  # bulletins looked at each time
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
-        self.edition, self.hours, self.front = 0, {}, None
+        self.edition, self.hours, self.front, self.flows = 0, {}, None, []
         self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in SOURCES.items()}
         self._next, self._failures = dict.fromkeys(SOURCES, 0), dict.fromkeys(SOURCES, 0)
         self._stop, self._busy, self._since = threading.Event(), threading.Lock(), clock.now()
@@ -38,7 +39,7 @@ class Readers:
 
     def _recall(self):
         """Start with the last thing that was read, with its true time, and not from nothing."""
-        for key, name in (("forecast", "hours"), ("fronts", "front")):
+        for key, name in (("forecast", "hours"), ("fronts", "front"), ("rivers", "flows")):
             read_at, value = self.store.kept(key)
             if read_at and 0 <= self.clock.now() - read_at < STILL_GOOD:
                 setattr(self, name, value)
@@ -82,6 +83,11 @@ class Readers:
     def read_fronts(self):
         self.front = sources.parse_front(self.fetch(sources.FRONTS).decode("utf-8"))
         self.store.keep("fronts", self.clock.now(), self.front)
+
+    def read_rivers(self):
+        self.flows = self.trips.rivers.parse(self.fetch(self.trips.rivers.url))
+        self.edition += 1
+        self.store.keep("rivers", self.clock.now(), self.flows)
 
     def check(self, *keys):
         """Read some sources now or, without names, the ones whose time has come."""

@@ -13,9 +13,11 @@ from difflib import get_close_matches
 from functools import lru_cache
 
 from tramo.config import ROOT
+from tramo.coverage import Coverage
 from tramo.kilometre import Road, find_kms
 from tramo.mountains import Mountains
 from tramo.reach import Reach
+from tramo.rivers import Rivers
 
 RELIEF = 160          # steps of the relief of a trip
 SMALL_RELIEF = 32     # steps of the one in the list of places
@@ -48,8 +50,10 @@ class Trips:
         data = json.loads(path.read_text(encoding="utf-8"))
         self.mountains, self.reach = Mountains(path.with_name("heights.json")), Reach(path.with_name("reach.json"))
         self.municipalities = json.loads(path.with_name("municipalities.json").read_text(encoding="utf-8"))
+        self.coverage, self.rivers = Coverage(path.with_name("signal.json")), Rivers(path.with_name("rivers.json"))
         self.all, self.sections, self.credits = data["places"], data["sections"], data["credits"]
         self.by_id = {p["id"]: p for p in self.all}
+        self.lengths = {s["id"]: s["metres"] for s in self.sections.values()}
         self.roads = {s["id"]: Road(s["line"], s["metres"], s["posts"]) for s in self.sections.values()}
         # Municipalities so new that the weather service does not have them yet use a neighbour.
         self._forecast = {p["town"][:5]: p["forecast"] for p in self.all}
@@ -118,7 +122,7 @@ class Trips:
                 "stops": self._stops(place, towns, line, metres, minutes), "relief": resample(relief, RELIEF),
                 "mountains": self.mountains.beside(Road(line, metres)),
                 "floods": sorted(floods.values(), key=lambda f: f["km"]), "slides": sorted(slides, key=lambda s: s["km"]),
-                "parts": parts}
+                "parts": parts, "signal": self.coverage.gaps(steps, self.lengths)}
 
     def _stops(self, place, towns, line, metres, minutes):
         """The towns that mark a way: the municipal seats and, in the gaps between them, the largest ones."""

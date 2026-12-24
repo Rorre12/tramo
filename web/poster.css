@@ -1,0 +1,10 @@
+/* The poster, as it will come out of the printer: a letter page */
+@page { size: letter; margin: 0; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #e4ecea; color: #10302f; font: 400 1rem/1.4 Gabarito, system-ui, sans-serif; display: grid; justify-items: center; gap: 1rem; padding: 1rem; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; } button { font: inherit; font-weight: 700; min-height: 2.75rem; padding: 0 1.5rem; border: 0; border-radius: 999px; background: #10302f; color: #fff; cursor: pointer; } button:focus-visible { outline: 3px solid #10302f; outline-offset: 3px; }
+.paper { width: min(8.5in, 100%); aspect-ratio: 8.5 / 11; container-type: inline-size; background: #fff; display: flex; flex-direction: column; overflow: hidden; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+.sky { position: relative; height: 52%; padding: 6cqw 7cqw 0; background: linear-gradient(#0f3f4a, #2c7a86 60%, #a9cfb4); color: #fff; } .from { font-size: 4.2cqw; font-weight: 500; } h1 { font-size: 13cqw; line-height: 1; letter-spacing: -.03em; font-weight: 700; } h1.long { font-size: 9cqw; } .ask { margin-top: 1.6cqw; font-size: 5.4cqw; font-weight: 700; color: #ffe0a0; } .hills { position: absolute; inset: auto 0 0; width: 100%; height: 42%; }
+.code { flex: 1; display: grid; grid-template-columns: 38cqw 1fr; align-items: center; gap: 4cqw; padding: 0 7cqw 0 5cqw; } .code svg { width: 100%; } h2 { font-size: 5.6cqw; line-height: 1.1; letter-spacing: -.02em; } .code ul { list-style: none; padding: 0; margin: 2.4cqw 0; font-size: 3.1cqw; } .code li + li { margin-top: .7cqw; } .link { font-size: 2.6cqw; font-weight: 600; overflow-wrap: anywhere; }
+.foot { padding: 0 7cqw 4cqw; font-size: 2.2cqw; color: #48625f; }
+@media print { body { padding: 0; background: none; } header { display: none; } .paper { width: 8.5in; height: 10.98in; aspect-ratio: auto; } }

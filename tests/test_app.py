@@ -990,7 +990,7 @@ class WholeJourney(unittest.TestCase):
         with TestClient(create_app(store, "", readers=readers, use_telegram=False, trips=TRIPS)) as web:
             well = web.get("/api/health")
             self.assertEqual((well.status_code, well.json()["parts"]), (200, {"database": True, "readers": True}))
-            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "fronts"})
+            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "fronts", "rivers"})
             readers.stop()
             for thread in threading.enumerate():
                 if thread.name == "readers":

@@ -137,7 +137,7 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
       on.risks && el('span', { class: 'scale' }, el('i', { class: 'slide-dot' }), 'Zona de derrumbe', el('i', { class: 'flood-dot' }), 'Inundable'),
       on.risks && now.wet && el('span', { class: 'scale' }, el('i', { class: 'wet-dot' }), 'Con lluvia moderada o fuerte'),
       on.weak && el('span', { class: 'scale lines' }, ...['mil', '5 mil', '15 mil lejos'].flatMap((words, i) => [el('i', { class: 'w' + i }), words])),
-      lost ? el('span', { class: 'lost' }, icon('offline', 15), `Sin conexión, avisos de las ${hour(board.now)}`) : null]
+      lost ? el('span', { class: 'lost' }, icon('offline', 15), `Sin conexión, avisos de las ${hour(board.read)}`) : null]
     if (!on.rain) return put(legend, el('b', {}, text[0].toUpperCase() + text.slice(1)), old)
     const level = strength(now.most)
     put(legend, el('b', {}, `Lluvia ${text}`), now.most ? el('span', { class: 'scale' }, el('i', { class: 'r1' }), 'ligera', el('i', { class: 'r2' }), 'moderada', level > 2 ? [el('i', { class: 'r3' }), 'fuerte'] : null) : el('span', {}, now.most == null ? 'El pronóstico no se pudo leer' : 'Nada en el pronóstico del estado'), old)
