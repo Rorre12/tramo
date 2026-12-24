@@ -117,7 +117,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     readers = readers or Readers(store, trips, clock)
     desk = Desk(store, trips, clock, bot)
     bot.newsroom, readers.news = Newsroom(bot, desk), desk.gather
-    readers.ask, readers.hurry = desk.ask, desk.hunting
+    readers.ask, readers.hurry, readers.shut = desk.ask, desk.hunting, desk.shut
     sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready()
     if replay:
         store.clear_notices()
@@ -143,7 +143,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         readers.stop()
 
     app = FastAPI(title="Tramo", version="0.4", lifespan=lifespan,
-                  description="Official road notices for the trips from Tuxtla Gutiérrez to every municipality of Chiapas.")
+                  description="Official road notices for the trips between the municipalities of Chiapas.")
     app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(SafeHeaders)
 
@@ -157,10 +157,16 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 
     A_WHILE = {"Cache-Control": "max-age=300"}
 
+    def leaving_from(start: str = Query("tuxtla", alias="from", max_length=60)):
+        if start not in trips.starts:
+            raise HTTPException(404, "Ese punto de salida no existe.")
+        return start
+
     @app.get("/api/places")
-    def get_places(request: Request):
-        """Every destination, for the list and the map."""
-        return ready.answer(request, "places", None, lambda: {"places": trips.index(), "credits": trips.credits}, **A_WHILE)
+    def get_places(request: Request, start: str = Depends(leaving_from)):
+        """Every destination from a place, for the list and the map, and every place where a trip can start."""
+        return ready.answer(request, f"places {start}", None, lambda: {"places": trips.index(start), "credits": trips.credits, "from": start, "starts": [
+            {key: p[key] for key in ("id", "name", "region", "also", "people")} for p in trips.starts.values()]}, **A_WHILE)
 
     @app.get("/api/network")
     def get_network(request: Request):
@@ -198,13 +204,13 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     # What changes with the hour
 
     @app.get("/api/board")
-    def get_board():
-        """Notices and reports on screen, and the state of the trips that have a notice."""
+    def get_board(start: str = Depends(leaving_from)):
+        """Notices and reports on screen, and the state of the trips from a place that have a notice."""
         now = clock.now()
         return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
                 "front": front(), "address": address() or None,
                 "bulletins": [{key: b[key] for key in ("title", "date", "url")} for b in readers.bulletins[:3]],
-                **board(store, trips, now)}
+                **board(store, trips, now, () if start == "tuxtla" else trips.trips_from(start))}
 
     @app.get("/api/notices")
     def get_notices():
@@ -247,7 +253,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def known(trip: str):
         if trip not in trips.by_id:
             raise HTTPException(404, "Ese viaje no existe.")
-        return trip
+        return trips.by_id[trip]["id"]
 
     def seen():
         """The hour, the notices on screen and what an answer with rain depends on."""
@@ -263,7 +269,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         measure now and its recent bulletins that name a town of the way."""
         now, events, version = seen()
         return ready.answer(request, f"trip {trip}", version, lambda: {
-            **{k: trips.by_id[trip][k] for k in ("id", "name", "region", "lon", "lat")}, "ways": [
+            **{k: trips.by_id[trip][k] for k in ("id", "name", "region", "lon", "lat")},
+            "from": {k: trips.start_of(trip)[k] for k in ("id", "name", "lon", "lat")}, "ways": [
                 {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now),
                  "rivers": trips.rivers.rising(way["steps"], trips.lengths, readers.flows, now),
                  "measured": civil.rain_on(way, readers.stations, trips, now),
@@ -277,10 +284,10 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         return {"understood": kms, "places": places}
 
     @app.get("/api/rain")
-    def get_rain(request: Request):
+    def get_rain(request: Request, start: str = Depends(leaving_from)):
         """Rain by hour on the way to every place and in every municipality."""
         now, events, version = seen()
-        return ready.answer(request, "rain", version, lambda: everywhere(trips, readers.hours, now, closed(events)))
+        return ready.answer(request, f"rain {start}", version, lambda: everywhere(trips, readers.hours, now, closed(events), start))
 
     @app.get("/api/sky")
     def get_sky():
@@ -407,8 +414,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def invitation(request: Request, trip: str = Depends(known)):
         """The link that people pass on. The chat reads its title and its picture, and who opens it goes to the trip.
         It never says how the road is: chats keep the card of a link for days."""
-        name, here = html.escape(trips.by_id[trip]["name"]), html.escape(served_at(request))
-        title, text = f"De Tuxtla a {name}: míralo antes de salir", "Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos."
+        here = html.escape(served_at(request))
+        title, text = f"De {html.escape(trips.called(trip))}: míralo antes de salir", "Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos."
         return HTMLResponse(f"""<!doctype html>
 <html lang="es-MX"><head><meta charset="utf-8"><title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">

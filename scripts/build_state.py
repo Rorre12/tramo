@@ -1,11 +1,12 @@
-"""Build the trips from Tuxtla to every municipal seat of Chiapas.
+"""Build the trips from Tuxtla to every municipal seat of Chiapas, and the roads between any two of them.
 
 Usage: python scripts/build_state.py RNC.gpkg
 
 A trip is a list of sections, and trips share them: a notice on one section
 reaches exactly the trips that use it. For each section of the usual way, the
 best way that avoids it is worked out here too, so that the server does not need
-the road network.
+the road network. For the trips that start somewhere else only their roads are
+kept: tramo/trips.py finds the way when somebody asks for it.
 
 Roads: INEGI, Red Nacional de Caminos 2026. People: INEGI, Census 2020.
 Regions: CEIEG Chiapas, 2025.
@@ -27,6 +28,9 @@ import numpy as np
 import shapely
 from pyproj import Transformer
 
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from tramo.kilometre import Road  # noqa: E402
+
 OUT = Path(__file__).parent.parent / "data" / "state.json"
 PEOPLE = "https://gaia.inegi.org.mx/wscatgeo/v2/localidades/{}/{}"  # state, municipality
 BBOX = (-94.35, 14.4, -90.2, 18.25)  # with a margin: some trips are faster through Tabasco
@@ -41,6 +45,7 @@ SHORT_RUN_M = 2500       # a change of road shorter than this does not start a s
 POST_DISTANCE_M = 40
 TOWN_DISTANCE_M, TOWN_PEOPLE = 1200, 1000
 WORTH_AVOIDING_M = 6000  # a shorter section has local ways around it
+NEW_ROAD = 1.02          # what the roads of nobody's trip yet cost more: without it, the way back of a motorway would be another road
 
 to_m = Transformer.from_crs(6365, 6372, always_xy=True).transform
 to_deg = Transformer.from_crs(6372, 4326, always_xy=True).transform
@@ -206,6 +211,31 @@ class Roads:
                     heapq.heappush(queue, (cost + more, other))
         return best, came
 
+    def open_to_all(self, known):
+        """The graph without one-way roads, for the ways between any two places. A closure is told for a road and not
+        for one of its two sides, so the way back uses the side that the network already has (`known` segments)."""
+        there = {(self.ways[w][0], self.ways[w][-1]) for near in self.graph.values() for _, _, w in near}
+        for node, near in list(self.graph.items()):
+            for other, _, w in list(near):
+                back = [(s, not forwards) for s, forwards in reversed(self.ways[w])]
+                if (back[0], back[-1]) not in there:
+                    self.graph[other].append((node, 0, len(self.ways)))
+                    self.ways.append(back)
+        self.graph = {node: [(other, sum(self.cost[s] * (1 if s in known else NEW_ROAD) for s, _ in self.ways[w]), w) for other, _, w in near]
+                      for node, near in self.graph.items()}
+
+    def tree(self, origin, nodes):
+        """The ways from a place to the others, without the ones that are part of a longer one."""
+        best, came = self.travel(origin, until=nodes)
+        passed, ways = set(), []
+        for node in sorted((n for n in nodes if n in best and n != origin), key=best.get, reverse=True):
+            if node not in passed:
+                ways.append(self.way(came, origin, node))
+                while node != origin:
+                    passed.add(node)
+                    node = came[node][0]
+        return ways
+
     def way(self, came, origin, node):
         steps = []
         while node != origin:
@@ -348,7 +378,17 @@ def main():
     print(f"{len(sections)} usual sections, {len(avoided)} avoided one by one, {time.time() - began:.0f} s")
 
     every = [p["ways"][0] for p in places] + [w for p in places for w in p["ways"][1:]]
-    sections, split_ways = split(roads, every, keep)
+    known = {s for way in every for s, _ in way}
+    roads.open_to_all(known)
+    more = [way for node in sorted(keep) for way in roads.tree(node, keep)]
+    print(f"{len(more)} ways between the other places, {sum(roads.metres[s] for s in {s for way in more for s, _ in way} - known) / 1000:.0f} km "
+          f"of new roads, {time.time() - began:.0f} s")
+    whole, _ = split(roads, every, keep)
+    sections, split_ways = split(roads, every + more, keep)
+    told = {i for used in split_ways[:len(every)] for i, _ in used}
+    for i, piece in enumerate(sections):  # a one-way road that only the others use goes the way that cars go
+        if i not in told and any(roads.one_way[s] and not forwards for s, forwards in piece):
+            sections[i] = [(s, not forwards) for s, forwards in reversed(piece)]
     todo = iter(split_ways)
     for p in places:
         p["routes"] = [next(todo)]
@@ -357,10 +397,25 @@ def main():
     print(f"{len(every)} ways, {len(sections)} sections, "
           f"{sum(roads.metres[s] for piece in sections for s, _ in piece) / 1000:.0f} km, {time.time() - began:.0f} s")
 
-    ids = save(db, roads, places, sections, towns)
+    ids = save(db, roads, places, sections, towns, parents(roads, whole, sections))
     Path(sys.argv[1]).with_name("sections.json").write_text(json.dumps(  # for build_reach.py
         {name: [roads.id[s] for s, _ in piece] for name, piece in zip(ids, sections)}), encoding="utf-8")
     print(f"{OUT.stat().st_size / 1e6:.1f} MB, {time.time() - began:.0f} s")
+
+
+def parents(roads, whole, sections):
+    """For each section, the one of which it is a part if only the trips from Tuxtla cut the roads: (its pieces, metres
+    from its start, forwards). A crossing with another road does not change the name of a road, nor its kilometres."""
+    where = {s: (i, k) for i, piece in enumerate(whole) for k, (s, _) in enumerate(piece)}
+    found = []
+    for piece in sections:
+        spots = [where.get(s) for s, _ in piece]
+        if None in spots or len({i for i, _ in spots}) > 1:
+            found.append(None)
+            continue
+        parent, first = whole[spots[0][0]], min(k for _, k in spots)
+        found.append((parent, float(sum(roads.metres[s] for s, _ in parent[:first])), parent[spots[0][1]][1] == piece[0][1]))
+    return found
 
 
 def few(roads, sections, detours):
@@ -381,7 +436,7 @@ def few(roads, sections, detours):
     return sorted(chosen, key=minutes)
 
 
-def save(db, roads, places, sections, towns):
+def save(db, roads, places, sections, towns, parents):
     found = rows(db, "poste_de_referencia", "t.geom, t.KM")
     kms = [int(re.match(r"\d+", str(km))[0]) if re.match(r"\d+", str(km)) else None for _, km in found]
     posts = shapely.points(points([b for b, _ in found]))
@@ -399,19 +454,40 @@ def save(db, roads, places, sections, towns):
         away = np.hypot(*(spots - xy).T)
         return towns[int(np.argmax(np.sqrt(people + 1) / (400 + away) ** 2))]["called"]
 
-    out, used, nodes = [], Counter(), {}
-    for piece in sections:  # a section is minor if nobody would name it in a notice
+    def drawn(piece):
         coords = []
         for s, forwards in piece:
             c = shapely.get_coordinates(roads.lines[s])
             coords.extend((c if forwards else c[::-1])[bool(coords):])
-        line = shapely.LineString(coords)
+        return shapely.LineString(coords)
+
+    counted = {}
+
+    def posts_of(piece, line, parent):
+        """Its posts and, if it is a part of a longer road, the kilometre of its ends, counted on all of it."""
+        if not parent or len(parent[0]) == len(piece):
+            return posts_on(line, post_tree, posts, kms)
+        whole, start, forwards = parent
+        if whole[0] not in counted:
+            long = drawn(whole)
+            counted[whole[0]] = Road([(0, 0), (0, 1)], long.length, posts_on(long, post_tree, posts, kms))  # only for its kilometres
+        road = counted[whole[0]]
+        if not road.span:
+            return []
+        end = start + line.length
+        found = [[m, road.km_at(m)] for m in (start, end)] + [p for p in zip(road._posts, (road._sign * k for k in road._kms)) if start + 1 < p[0] < end - 1]
+        return [[round(m, 1), round(km, 3)] for m, km in sorted((m - start if forwards else end - m, km) for m, km in found)]
+
+    out, used, nodes = [], Counter(), {}
+    for piece, parent in zip(sections, parents):  # a section is minor if nobody would name it in a notice
+        line, named_as = drawn(piece), parent[0] if parent else piece
+        coords, long = list(line.coords), float(sum(roads.metres[s] for s, _ in named_as))
         metres = Counter()
-        for s, _ in piece:
+        for s, _ in named_as:
             metres[(*roads.code[s], roads.toll[s], roads.kind[s] in OPEN_ROAD)] += roads.metres[s]
         (code, owner, toll, highway), _ = metres.most_common(1)[0]
         names = Counter()
-        for s, _ in piece:
+        for s, _ in named_as:
             names[roads.name[s]] += roads.metres[s]
         official = next((n for n, _ in names.most_common() if n not in ("N/A", "N/D") and " - " in n), None)
         a, b = end_name(coords[0]), end_name(coords[-1])
@@ -439,13 +515,13 @@ def save(db, roads, places, sections, towns):
         out.append({
             "id": key + (f"-{used[key]}" if used[key] > 1 else ""), "name": name, "official": official,
             "road": code or None, "toll": bool(toll), "metres": round(line.length),
-            "minor": prefix == "calles" or line.length < 1500, "highway": highway,
+            "minor": prefix == "calles" or long < 1500, "highway": highway,
             "ends": [nodes.setdefault(n, len(nodes)) for n in (first, last)],
             "one_way": any(roads.one_way[s] for s, _ in piece),
             "minutes": round(float(sum(roads.minutes[s] for s, _ in piece)), 1),
             "cost": round(float(sum(roads.cost[s] for s, _ in piece)), 1),
             "dirt": round(float(sum(roads.metres[s] for s, _ in piece if roads.unpaved[s]))),
-            "posts": posts_on(line, post_tree, posts, kms),
+            "posts": posts_of(piece, line, parent),
             "towns": sorted(({"id": t["id"], "name": t["called"], "people": t["people"], "seat": t["seat"],
                               "m": round(line.project(shapely.Point(t["xy"]))),
                               "off": round(line.distance(shapely.Point(t["xy"])))} for t in near), key=lambda t: t["m"]),

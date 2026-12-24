@@ -11,7 +11,7 @@ import logging
 import threading
 from collections import Counter
 
-from tramo import claims, instagram, same
+from tramo import claims, instagram, same, signs
 from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, check, on_screen, quoting, spot
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
@@ -133,6 +133,15 @@ class Desk:
                               "name": outlet.name if outlet else OFFICIAL[article["outlet"]], "url": article["key"].split("#")[0]})
         return found
 
+    def shut(self):
+        """{event: (lon, lat)} of the closures on screen, also the ones that nobody has confirmed: where to look at the traffic."""
+        found = {}
+        for history, pieces in on_screen(self.store, self.trips, self.clock.now()):
+            if history[0]["status"] == "closed":
+                section, start, end, _ = max(pieces, key=lambda p: p[2] - p[1])
+                found[history[0]["event"]] = self.trips.place(*spot(history[0]))["point"] or self.trips.roads[section].point_at((start + end) / 2)
+        return found
+
     def cases(self):
         """Every notice on screen, with what is needed to know who talks about it."""
         world, found = claims.map_of(self.trips), []
@@ -160,7 +169,10 @@ class Desk:
             voices, self._hunt_until = self.voices(now, settled), 0
             done = self._hear([v for v in voices if v["live"]], [v for v in voices if not v["live"]], settled, now) if voices else []
             done += self._weigh([v for v in voices if not v["live"]], [v for v in voices if v["live"] and v["status"] == "open"], now) if voices else []
-            self._hunt_until = max([self._hunt_until, *(case["at"] + HUNT for case in self.cases() if case["status"] != "open")])
+            alive = [case for case in self.cases() if case["status"] != "open"]
+            self._hunt_until = max([self._hunt_until, *(case["at"] + HUNT for case in alive)])
+            if any(sign["sure"] and sign["kind"] != case["status"] for case in alive if (sign := signs.of(self.store, case, now))):
+                self._hunt_until = max(self._hunt_until, now + 2 * LOOK)  # it seems that something changed: somebody will tell it soon
             self._mark, self._look_at = self.store.mark(), now + LOOK
         for what, item in done:  # outside: Telegram can take long
             self._tell(what, item)
@@ -292,7 +304,8 @@ class Desk:
 
         def known(mine):
             if case := self._known(mine, cases, settled):
-                return {"status": case["status"], "at": case["at"], "before": case["before"], "official": case["source"] == "pc", "place": {key: case[key] for key in ("section", "km_from", "km_to")}}
+                sign = signs.of(self.store, case, now)
+                return {"status": case["status"], "at": case["at"], "before": case["before"], "official": case["source"] == "pc", "sign": sign and sign["sure"] and sign["kind"], "place": {key: case[key] for key in ("section", "km_from", "km_to")}}
             # Civil Protection already said that it is open: a closure that the media tell now is of before
             free = next((o for o in opened if o["pieces"] and any(v["pieces"] and claims.apart(o["pieces"], v["pieces"], self.trips) <= same.BESIDE_M for v in mine)), None)
             return free and {"status": "open", "at": free["at"], "before": {"closed", "one_lane", "caution"}}

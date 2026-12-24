@@ -24,6 +24,7 @@ const ICONS = { // Lucide, ISC licence
   bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   play: '<path d="M6 4.500v15a1 1 0 0 0 1.520.85l12.300-7.500a1 1 0 0 0 0-1.700L7.520 3.650A1 1 0 0 0 6 4.500Z"/>',
   stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
+  start: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8.5"/>', back: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   peak: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
@@ -83,6 +84,13 @@ export const put = (node, ...children) => node.replaceChildren(...children.flat(
 export const link = (url, ...text) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...text)
 
 /** The address is relative: the same page also works inside a folder. */
+/** A trip that does not leave from Tuxtla says it in its name: 'tapachula--comitan'. */
+export const startOf = id => id.includes('--') ? id.split('--')[0] : 'tuxtla'
+export const leavingFrom = start => start === 'tuxtla' ? '' : '?from=' + start
+export const startName = trip => trip.from?.name ?? 'Tuxtla' // a trip that was kept some time ago does not say it
+/** The same trip, the other way round. */
+export const wayBack = id => { const [a, b] = id.includes('--') ? id.split('--') : ['tuxtla', id]; return b === 'tuxtla' ? a : `${b}--${a}` }
+
 export async function api(path, body) {
   const response = await fetch('api' + path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),

@@ -3,17 +3,17 @@ import logging
 import threading
 from datetime import timedelta
 
-from tramo import civil, leaving, reports, telegram
+from tramo import civil, leaving, reports, signs, telegram
 from tramo.config import Clock, address, local, spoken_date, spoken_day, spoken_hour
-from tramo.notices import REPLAY_LABEL, STATE_TEXT, board, correction, message, spoken_way, spot
+from tramo.notices import REPLAY_LABEL, STATE_TEXT, board, correction, message, on_screen, spoken_way, spot
 from tramo.trips import both
 
 log = logging.getLogger("tramo.bot")
-HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas desde Tuxtla (por ejemplo: Palenque) y te digo qué "
+HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas (por ejemplo: Palenque, o de Tapachula a Comitán) y te digo qué "
          "avisos hay de esa carretera y quién lo dice. Si sigues el viaje, te aviso cuando haya uno nuevo. "
          "También puedo escribirte antes de salir.\n\n"
-         "Solo guardo el número de este chat, tus viajes, tus salidas, tus reportes y qué avisos te mandé. Con /baja lo borro todo.")
-HELP = ("Escríbeme a dónde vas, por ejemplo: Palenque.\n\n/estado: cómo están tus viajes\n"
+         "Solo guardo el número de este chat, tus viajes, tus salidas, tus reportes y respuestas, y qué avisos te mandé. Con /baja lo borro todo.")
+HELP = ("Escríbeme a dónde vas, por ejemplo: Palenque. Si no sales de Tuxtla, escribe los dos lugares: de Tapachula a Comitán.\n\n/estado: cómo están tus viajes\n"
         "/salida: que te escriba antes de salir\n/viajes: buscar tu destino por región\n"
         "/reportar: contar cómo viste el camino\n/baja: dejar de recibir avisos y borrar tus datos")
 COMMANDS = [("estado", "Cómo están tus viajes"), ("salida", "Que te escriba antes de salir"),
@@ -56,26 +56,28 @@ class Bot:
         self.outlook = lambda: {"hours": {}, "front": None, "sources": None}  # the server gives the real one
 
     def name(self, trip):
-        return self.trips.by_id[trip]["name"]
+        """The destination, and also the start if it is not Tuxtla."""
+        place = self.trips.by_id[trip]
+        return self.trips.called(trip) if "from" in place else place["name"]
 
     # What it says
 
     def state(self, mine):
         """Every notice on some trips, once each, and then the trips without any."""
-        shown = board(self.store, self.trips, self.clock.now())
+        shown = board(self.store, self.trips, self.clock.now(), mine)
         lines = []
         for event in shown["events"]:
             hit = [t for t in event["trips"] if t in mine]
             if hit:
                 lines += [f"{STATE_TEXT[event['state']]}: {event['where']}",
-                          "Tuxtla a " + ", ".join(map(self.name, hit)),
+                          self.trips.journeys(hit),
                           f"Lo dice {event['source']}: {event['url']}"]
                 for trip in hit if event["status"] == "closed" else ():
                     other = shown["trips"][trip]["detour"]
                     lines.append(f"Otro camino a {self.name(trip)}, según INEGI: {spoken_way(other)}" if other else
                                  f"No conocemos otro camino a {self.name(trip)} que evite ese punto.")
                 lines.append("")
-        silent = [self.name(t) for t in self.trips.by_id if t in mine and t not in shown["trips"]]
+        silent = [self.name(t) for t in self.trips.listed(mine) if t not in shown["trips"]]
         if silent:
             lines += ["Sin avisos: " + ", ".join(silent), ""]
         lines += ["No oficial. " + reports.spoken(g) for g in shown["reports"] if g["trip"] in mine]
@@ -90,18 +92,22 @@ class Bot:
         found, now, bulletins = {}, self.clock.now(), self.outlook().get("bulletins", [])
         if not any(b["roads"] for b in civil.recent(bulletins, now)):
             return found
-        for trip in (t for t in self.trips.by_id if t in mine):
+        for trip in self.trips.listed(mine):
             for bulletin in civil.said(bulletins, self.trips, self.trips.options(trip), now):
                 found.setdefault(bulletin["id"], (bulletin, []))[1].append(trip)
         return found
 
     def card(self, chat, trip):
         """One trip: how it is, and what can be done with it."""
-        way, follows = self.trips.options(trip)[0], trip in self.store.trips_of(chat)
-        text = f"Tuxtla a {self.name(trip)}: {spoken_way(way)}.\n\n{self.state({trip})}"
-        return text, rows([("Dejar de avisarme" if follows else "Avisarme de este viaje", "trip:" + trip),
-                           ("Escribirme antes de salir", "go:" + trip),
-                           ("Contar cómo está el camino", "rep:" + trip)])
+        way, follows, key = self.trips.options(trip)[0], trip in self.store.trips_of(chat), self.trips.short(trip)
+        text = f"{self.trips.called(trip)}: {spoken_way(way)}.\n\n{self.state({trip})}"
+        return text, rows([("Dejar de avisarme" if follows else "Avisarme de este viaje", "trip:" + key),
+                           ("Escribirme antes de salir", "go:" + key),
+                           ("Contar cómo está el camino", "rep:" + key)])
+
+    def choices(self, kind, trips):
+        """A button for each trip."""
+        return [(self.name(t), f"{kind}:{self.trips.short(t)}") for t in self.trips.listed(trips)]
 
     def areas(self):
         return rows([(region, f"area:{i}") for i, region in enumerate(self.regions)], 2)
@@ -117,30 +123,30 @@ class Bot:
             text += (f"\n\nSales a {self.name(d['trip'])} {leaving.when(d['leave_at'], now)} " +
                      ("Ya te escribí; si sale un aviso antes de que llegues, te lo mando." if d["written"] else
                       f"Te escribo {leaving.when(d['write_at'], now)}"))
-        buttons = [(self.name(t), "see:" + t) for t in self.trips.by_id if t in mine]
-        gone = [(f"Ya no voy a {self.name(d['trip'])}", f"no:{d['trip']}:{leaving.stamp(d['leave_at'])}") for d in soon]
+        buttons = self.choices("see", mine)
+        gone = [(f"Ya no voy a {self.trips.by_id[d['trip']]['name']}", f"no:{self.trips.short(d['trip'])}:{leaving.stamp(d['leave_at'])}") for d in soon]
         return text, rows(gone + buttons + [("Buscar otro destino", "areas")], 2)
 
     def departure(self, chat, trip, at="", choice=""):
         """'Write to me before I leave', step by step: the day, the hour and when. The page brings the first two."""
-        now, name = self.clock.now(), self.name(trip)
+        now, name, key = self.clock.now(), self.trips.by_id[trip]["name"], self.trips.short(trip)
         midnight, leave_at = leaving.read_stamp(at + "0000"), leaving.read_stamp(at)
         hours = [h for h in (midnight + h * leaving.HOUR for h in leaving.HOURS) if h > now] if midnight else []
         if hours:
             return (f"¿A qué hora sales a {name} {spoken_day(midnight, now)}?",
-                    rows([(short(h), f"go:{trip}:{leaving.stamp(h)}") for h in hours], 4))
+                    rows([(short(h), f"go:{key}:{leaving.stamp(h)}") for h in hours], 4))
         if leave_at is None or not now - 60 < leave_at < now + leaving.AHEAD:
             days = [local(now) + timedelta(days=i) for i in range(3)]
             days = days[1:] if local(now).hour >= leaving.HOURS[-1] else days
             told = "" if leave_at is None else "Esa hora ya pasó. " if leave_at < now else "Falta mucho para ese día y todavía no hay pronóstico. "
             return (f"{told}¿Qué día sales a {name}?", rows([(spoken_day(d.timestamp(), now).removeprefix("el ").capitalize(),
-                                                              f"go:{trip}:{d:%Y%m%d}") for d in days], 3))
+                                                              f"go:{key}:{d:%Y%m%d}") for d in days], 3))
         options, until = leaving.moments(leave_at, now), leaving.arrival(self.trips, trip, leave_at)
-        other = ("Cambiar la hora", "go:" + trip)
+        other = ("Cambiar la hora", "go:" + key)
         if options and choice not in options:
             labels = {"n": "La noche antes", "h": "Una hora antes"}
             return (f"Sales a {name} {leaving.when(leave_at, now)} ¿Cuándo te escribo?",
-                    rows([(f"{labels[key]}, {short(m)}", f"go:{trip}:{at}:{key}") for key, m in options.items()] + [other]))
+                    rows([(f"{labels[which]}, {short(m)}", f"go:{key}:{at}:{which}") for which, m in options.items()] + [other]))
         soon = {d["trip"]: d for d in self.store.departures_of(chat, now)}
         before = soon.pop(trip, None)
         if options and sum(not d["written"] for d in soon.values()) >= leaving.MOST:
@@ -156,11 +162,11 @@ class Bot:
         return (f"Listo. Te escribo {leaving.when(options[choice], now)} Te diré qué avisos y qué lluvia hay en tu camino a {name}.\n\n"
                 f"Sales {leaving.when(leave_at, now)} Si sale un aviso antes de que llegues, te lo mando en ese momento.\n\n"
                 + changed + leaving.NOT_A_GOOD_SIGN,
-                rows([("Cómo está ahora", "see:" + trip), other, ("Ya no voy", f"no:{trip}:{at}")]))
+                rows([("Cómo está ahora", "see:" + key), other, ("Ya no voy", f"no:{key}:{at}")]))
 
     def note(self, departure, now):
         """The message itself."""
-        trip, name = departure["trip"], self.name(departure["trip"])
+        trip, name, key = departure["trip"], self.trips.by_id[departure["trip"]]["name"], self.trips.short(departure["trip"])
         if departure["until"] <= now:
             return (f"No pude escribirte antes de tu salida a {name}, {leaving.when(departure['leave_at'], now)} "
                     "Tramo estuvo apagado. Perdón.", None)
@@ -168,11 +174,11 @@ class Bot:
         if now - departure["write_at"] > LATE:
             lines += ["Te escribo tarde: Tramo estuvo apagado a la hora que me pediste.", ""]
         lines += leaving.brief(self.trips, trip, departure["leave_at"], now,
-                               board(self.store, self.trips, now)["events"], self.outlook())
+                               board(self.store, self.trips, now, {trip})["events"], self.outlook())
         lines += ["", f"Míralo en el mapa: {address()}/#{trip}"] if address() else []
         lines += ["", "Si sale un aviso antes de que llegues, te lo mando. Antes de salir, confirma con Protección Civil."]
-        return "\n".join(lines), rows([("Contar cómo está el camino", "rep:" + trip),
-                                       ("Ya no voy", f"no:{trip}:{leaving.stamp(departure['leave_at'])}")])
+        return "\n".join(lines), rows([("Contar cómo está el camino", "rep:" + key),
+                                       ("Ya no voy", f"no:{key}:{leaving.stamp(departure['leave_at'])}")])
 
     # What it hears
 
@@ -192,24 +198,25 @@ class Bot:
         if command == "/start" and rest.startswith("editor_") and self.newsroom:
             self.newsroom.join(message["chat"], rest.removeprefix("editor_"))
         elif command == "/start" and trip in self.trips.by_id:  # they come from a button of the page, with a trip or a departure
+            trip = self.trips.by_id[trip]["id"]
             self._say(chat, *(self.departure(chat, trip, at) if at else self.card(chat, trip)))
         elif command == "/start":
             self._say(chat, HELLO, self.areas())
         elif command == "/estado":
             self._say(chat, *self.panel(chat))
-        elif command == "/salida" and len(found := self.trips.search(rest[:80])) == 1:
+        elif command == "/salida" and len(found := self._found(rest)) == 1:
             self._say(chat, *self.departure(chat, found[0]))
         elif command == "/salida":
             mine = self.store.trips_of(chat)
             self._say(chat, "¿A dónde sales? Escríbeme el destino" + (" o elige uno de tus viajes:" if mine else ", por ejemplo: Palenque."),
-                      rows([(self.name(t), "go:" + t) for t in self.trips.by_id if t in mine], 2))
+                      rows(self.choices("go", mine), 2))
         elif command == "/viajes":
             self._say(chat, "Escríbeme a dónde vas o elige la región:", self.areas())
         elif command == "/reportar":
             mine = self.store.trips_of(chat)
             self._say(chat, "¿En qué viaje vas? Si no sigues ninguno, escríbeme el destino. Tu reporte sale como "
                             "«no oficial» y se borra en 6 horas.",
-                      rows([(self.name(t), "rep:" + t) for t in self.trips.by_id if t in mine], 2))
+                      rows(self.choices("rep", mine), 2))
         elif command == "/baja":
             self.store.forget(chat)
             self._say(chat, "Listo: borré tus viajes, tus salidas y tus reportes, y ya no te llegarán avisos. "
@@ -219,8 +226,13 @@ class Bot:
         else:
             self._look_for(chat, text)
 
+    def _found(self, text):
+        """The trips that a text can be about: 'de Tapachula a Comitán' is one, and a place alone is from Tuxtla."""
+        both_ends = self.trips.trip_in(text[:80])
+        return [both_ends] if both_ends else self.trips.search(text[:80])
+
     def _look_for(self, chat, text):
-        found = self.trips.search(text[:80])
+        found = self._found(text)
         if len(found) == 1:
             self._say(chat, *self.card(chat, found[0]))
         elif found:
@@ -236,6 +248,8 @@ class Bot:
                 chat, screen = query["message"]["chat"]["id"], query["message"]["message_id"]
                 kind, *rest = query.get("data", "").split(":")
                 known = bool(rest) and rest[0] in self.trips.by_id
+                if known:
+                    rest[0] = self.trips.by_id[rest[0]]["id"]
                 if kind in ("ed", "dr", "wd") and self.newsroom:
                     answer = self.newsroom.pressed(chat, screen, kind, rest)
                 elif kind == "trip" and known:
@@ -250,6 +264,8 @@ class Bot:
                     self._show(chat, screen, *self.panel(chat))
                 elif kind == "rep" and known:
                     answer = self._report(chat, screen, *rest)
+                elif kind == "sg" and len(rest) == 2 and rest[0].isdecimal():
+                    answer = self._sign(chat, int(rest[0]), rest[1])
                 elif kind == "area" and rest and rest[0].isdecimal() and int(rest[0]) < len(self.regions):
                     region = self.regions[int(rest[0])]
                     buttons = [(p["name"], "see:" + p["id"]) for p in self.trips.all if p["region"] == region]
@@ -268,7 +284,7 @@ class Bot:
 
     def _tell_now(self, chat, trip):
         """Whoever arrives during a closure must hear about it now, and not with the next notice."""
-        events = board(self.store, self.trips, self.clock.now())["events"]
+        events = board(self.store, self.trips, self.clock.now(), {trip})["events"]
         for event in events:
             if trip in event["trips"] and not event["expired"]:
                 self._send_notice(self.store.notice(event["id"]), chat, event["trips"], events)
@@ -276,19 +292,19 @@ class Bot:
     def _told(self, chat, trip):
         """The notices that the message before leaving already told count as received: they are not repeated, and
         if one of them was a mistake the correction also arrives."""
-        for event in board(self.store, self.trips, self.clock.now())["events"]:
+        for event in board(self.store, self.trips, self.clock.now(), {trip})["events"]:
             if trip in event["trips"] and self.store.claim_delivery(event["id"], chat):
                 self.store.delivery_result(event["id"], chat, "sent")
 
     def _report(self, chat, screen, trip, kind=None, stop=None, *_):
         """Three taps: trip, what is happening, nearest town."""
-        stops = self.trips.usual(trip)["stops"]
+        stops, short_id = self.trips.usual(trip)["stops"], self.trips.short(trip)
         if kind is None:
-            self._show(chat, screen, f"Tuxtla a {self.name(trip)}. ¿Cómo está el camino?",
-                       rows([(text, f"rep:{trip}:{key}") for key, text in reports.KINDS.items()]))
+            self._show(chat, screen, f"{self.trips.called(trip)}. ¿Cómo está el camino?",
+                       rows([(text, f"rep:{short_id}:{key}") for key, text in reports.KINDS.items()]))
         elif kind in reports.KINDS and stop is None:
             self._show(chat, screen, f"{reports.KINDS[kind]}. ¿Cerca de dónde?",
-                       rows([(s["name"], f"rep:{trip}:{kind}:{i}") for i, s in enumerate(stops)], 2))
+                       rows([(s["name"], f"rep:{short_id}:{kind}:{i}") for i, s in enumerate(stops)], 2))
         elif kind in reports.KINDS and stop.isdecimal() and int(stop) < len(stops):
             now = self.clock.now()
             if reports.too_soon(self.store, chat, now):
@@ -297,6 +313,15 @@ class Bot:
             self._show(chat, screen, f"Gracias. Ya se ve en el mapa como «no oficial»: "
                                      f"{reports.KINDS[kind].lower()}, cerca de {stops[int(stop)]['name']}.")
         return ""
+
+    def _sign(self, chat, event, kind):
+        """How somebody found the road, with one tap under the notice."""
+        now = self.clock.now()
+        latest = next((history[0] for history, _ in on_screen(self.store, self.trips, now) if history[0]["event"] == event), None)
+        if not latest or kind not in signs.ASKED.get(latest["status"], ()):
+            return "Ese aviso ya terminó. Gracias."
+        self.store.add_sign(event, chat, kind, now)
+        return "Gracias. En la página se ve como «no oficial»."
 
     def _say(self, chat, text, keyboard=None, quiet=False):
         *first, last = telegram.parts(text)
@@ -320,10 +345,14 @@ class Bot:
 
     def deliver(self, notice):
         """Send a notice to whoever follows its trips or is about to travel, or is already on the way."""
-        now, crossing = self.clock.now(), self.trips.crossing(s for s, *_ in self.trips.cover(*spot(notice)))
+        now, crossing = self.clock.now(), self._crossing(notice)
         events = board(self.store, self.trips, now)["events"]
         for chat in dict.fromkeys(self.store.subscribers(crossing) + self.store.travellers(crossing, now)):
             self._send_notice(notice, chat, crossing, events)
+
+    def _crossing(self, notice):
+        """The trips that a notice affects: the ones from Tuxtla and any other that somebody follows."""
+        return self.trips.crossing(self.trips.both_sides(self.trips.cover(*spot(notice))), self.store.followers(self.clock.now()))
 
     def tell_bulletins(self):
         """A bulletin that names a town of a trip, with its own words, to whoever follows it. Once per person."""
@@ -351,7 +380,7 @@ class Bot:
             if self._tries[key] <= TRIES and self.store.reclaim_delivery(*key):
                 events = events or board(self.store, self.trips, now)["events"]
                 notice = self.store.notice(key[0])
-                crossing = self.trips.crossing(s for s, *_ in self.trips.cover(*spot(notice)))
+                crossing = self._crossing(notice)
                 self._send_notice(notice, key[1], crossing, events, claimed=True)
 
     def _send_notice(self, notice, chat, crossing, events, claimed=False):
@@ -360,7 +389,9 @@ class Bot:
             return
         followed = self.store.trips_of(chat) | {d["trip"] for d in self.store.departures_of(chat, self.clock.now())}
         try:
-            self._say(chat, message(notice, self.trips, [t for t in crossing if t in followed], self.replay, events))
+            asked = signs.buttons(notice)  # who goes by knows it before anybody publishes it
+            self._say(chat, message(notice, self.trips, [t for t in crossing if t in followed], self.replay, events) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
+                      rows(asked, 3) if asked else None)
             self.store.delivery_result(notice["id"], chat, "sent")
         except telegram.TelegramError as error:
             if error.code == 403:  # they blocked the bot: that is also leaving

@@ -363,7 +363,8 @@ def verdict(voices, now, world, known=None, place=None):
     three if nobody does, and two of them have to agree on the place. To say that a road is open again takes one more,
     because to be wrong there puts someone on a road that is closed, and so does to say something else than what Civil
     Protection said not long ago: they are often late. `known` is the case that is already on screen:
-    {"status", "at", "before": the states it already had, "place", "official": whether Civil Protection said it}. Only newer voices can change it, and a state that
+    {"status", "at", "before": the states it already had, "place", "official": whether Civil Protection said it,
+    "sign": how the travellers and the traffic say that it is now}. Only newer voices can change it, and a state that
     it already left behind is an echo: the media tell a closure hours after it ended.
     """
     said = [g for g in independent(latest([v for v in voices if now - v["at"] <= WINDOW]))]
@@ -382,6 +383,7 @@ def verdict(voices, now, world, known=None, place=None):
     named, official = any(v["official"] or v["who"] for v in mine), any(v["official"] for v in mine)
     against = bool(known and known.get("official") and now - known["at"] < FRESH and status != known["status"])
     need = (2 if named else 3) + (status == "open" and not official or against)
+    need = max(2, need - bool(known and known.get("sign") == status))  # travellers or the traffic already say so
     place, sure = (place, True) if place else place_of(heads, world)
     if known and known.get("place"):
         place, sure = known["place"], True

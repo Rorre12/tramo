@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import Request, Response
 from fastapi.staticfiles import StaticFiles
 
+MOST = 500  # answers kept: the trips between any two places are thousands, and almost nobody asks for most of them
 TEXTS = {".webmanifest", ".js", ".mjs", ".css", ".html", ".svg", ".json", ".txt"}
 
 
@@ -35,7 +36,10 @@ class Ready:
                 if not kept or kept[0] != version:
                     body = write()
                     body = body if isinstance(body, bytes) else written(body)
+                    self._kept.pop(name, None)
                     kept = self._kept[name] = version, f'W/"{hashlib.sha256(body).hexdigest()[:24]}"', gzip.compress(body, 6)
+                    while len(self._kept) > MOST:
+                        self._kept.pop(next(iter(self._kept)))
         _, tag, packed = kept
         headers = {"ETag": tag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding", **headers}
         if tag in request.headers.get("if-none-match", ""):

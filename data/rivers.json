@@ -1,16 +1,16 @@
 {"credit": "GloFAS, Copernicus, con datos de Open-Meteo",
 "rivers": [
-{"name": "Santo Domingo", "point": [-92.996, 16.6318], "cell": [16.525, -93.025], "normal": 30.5, "much": 105.0, "sections": {"mex-190-jardines-del-grijalva-america-libre": 13030}},
-{"name": "La Venta", "point": [-93.6213, 16.5873], "cell": [16.675, -93.625], "normal": 32.5, "much": 121.5, "sections": {"cuota-200-jerusalen-arriaga": 4462}},
-{"name": "La Venta", "point": [-93.6829, 16.5062], "cell": [16.575, -93.675], "normal": 13.3, "much": 49.5, "sections": {"cuota-200-jerusalen-arriaga": 15808}},
-{"name": "Selegua", "point": [-91.9673, 15.8492], "cell": [15.825, -91.975], "normal": 83.7, "much": 274.4, "sections": {"mex-190-la-trinitaria-san-jose-montenegro": 39344}},
-{"name": "Huixtla", "point": [-92.4502, 15.1501], "cell": [15.175, -92.475], "normal": 21.0, "much": 54.1, "sections": {"mex-200-reforma-lomas-de-chiapas": 7048, "mex-200-nueva-esperanza-villa-comaltitlan": 286}},
-{"name": "Coatán", "point": [-92.2738, 14.9093], "cell": [14.975, -92.225], "normal": 23.4, "much": 55.4, "sections": {"calles-tapachula-tapachula": 3562}},
-{"name": "Cahoacán", "point": [-92.2395, 14.8938], "cell": [14.875, -92.225], "normal": 38.9, "much": 88.2, "sections": {"mex-200-tapachula-el-sacrificio": 33}},
+{"name": "Santo Domingo", "point": [-92.996, 16.6318], "cell": [16.525, -93.025], "normal": 30.5, "much": 105.0, "sections": {"mex-190-salvador-urbina-america-libre": 2483}},
+{"name": "La Venta", "point": [-93.6213, 16.5873], "cell": [16.675, -93.625], "normal": 32.5, "much": 121.5, "sections": {"cuota-200-jerusalen-tierra-y-libertad": 4240}},
+{"name": "La Venta", "point": [-93.6829, 16.5062], "cell": [16.575, -93.675], "normal": 13.3, "much": 49.5, "sections": {"cuota-200-jerusalen-tierra-y-libertad": 15577}},
+{"name": "Selegua", "point": [-91.9673, 15.8492], "cell": [15.825, -91.975], "normal": 83.7, "much": 274.4, "sections": {"mex-190-la-trinitaria-san-jose-montenegro": 39342}},
+{"name": "Huixtla", "point": [-92.4502, 15.1501], "cell": [15.175, -92.475], "normal": 21.0, "much": 54.1, "sections": {"mex-200-vista-hermosa-lomas-de-chiapas": 4238, "mex-200-nueva-esperanza-vista-hermosa": 286}},
+{"name": "Coatán", "point": [-92.2738, 14.9093], "cell": [14.975, -92.225], "normal": 23.4, "much": 55.4, "sections": {"calles-tapachula-tapachula": 3561}},
+{"name": "Cahoacán", "point": [-92.2395, 14.8938], "cell": [14.875, -92.225], "normal": 38.9, "much": 88.2, "sections": {"mex-200-tapachula-el-sacrificio": 33, "mex-200-2da-seccion-de-izapa-tapachula": 6337}},
 {"name": "Cuilco", "point": [-92.1543, 15.645], "cell": [15.625, -92.175], "normal": 92.8, "much": 258.1, "sections": {"camino-loma-bonita-nuevo-villa-ley": 834}},
-{"name": "Cuilco", "point": [-92.1127, 15.4359], "cell": [15.425, -92.125], "normal": 59.4, "much": 157.8, "sections": {"mex-211-los-laureles-amatenango-de-la-frontera": 29079}},
+{"name": "Cuilco", "point": [-92.1127, 15.4359], "cell": [15.425, -92.125], "normal": 59.4, "much": 157.8, "sections": {"mex-211-amatenango-de-la-frontera-amatenango-de-la-frontera": 131}},
 {"name": "Tulijá", "point": [-92.1058, 17.2151], "cell": [17.225, -92.125], "normal": 55.6, "much": 154.2, "sections": {"mex-199-temo-francisco-i-madero": 31966}},
-{"name": "Suchiapa", "point": [-93.0846, 16.6107], "cell": [16.625, -93.075], "normal": 27.7, "much": 93.1, "sections": {"chis-133-suchiapa-zaragoza": 31}},
+{"name": "Suchiapa", "point": [-93.0846, 16.6107], "cell": [16.625, -93.075], "normal": 27.7, "much": 93.1, "sections": {"chis-133-suchiapa-emiliano-zapata-uno": 31}},
 {"name": "Ixcán", "point": [-91.0707, 16.0752], "cell": [16.075, -91.075], "normal": 388.9, "much": 1110.7, "sections": {"mex-307-maravilla-tenejapa-cruz-grande": 29646}},
-{"name": "Puxcatán", "point": [-92.6211, 17.7339], "cell": [17.725, -92.625], "normal": 63.6, "much": 183.7, "sections": {"mex-186-villahermosa-macuspana": 45621}}
+{"name": "Puxcatán", "point": [-92.6211, 17.7339], "cell": [17.725, -92.625], "normal": 63.6, "much": 183.7, "sections": {"mex-186-macuspana-macuspana": 8302}}
 ]}

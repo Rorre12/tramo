@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS told (  -- bulletins that quote a trip
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, trip TEXT NOT NULL, stop INTEGER NOT NULL,
     kind TEXT NOT NULL, at REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS signs (  -- how a traveller found the road of a notice
+    event INTEGER NOT NULL, chat INTEGER NOT NULL, kind TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (event, chat));
 CREATE TABLE IF NOT EXISTS departures (
     chat INTEGER NOT NULL, trip TEXT NOT NULL, leave_at REAL NOT NULL, until REAL NOT NULL,
     write_at REAL NOT NULL, written INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, trip));
@@ -59,7 +61,7 @@ class Store:
     def clear_notices(self):
         """Start a replay from zero, keeping the subscriptions."""
         with self._lock, self._db:
-            for table in ("notices", "drafts", "deliveries", "reports", "departures", "settled"):
+            for table in ("notices", "drafts", "deliveries", "reports", "signs", "departures", "settled"):
                 self._db.execute(f"DELETE FROM {table}")
 
     def close(self):
@@ -248,6 +250,17 @@ class Store:
         marks = ", ".join("?" * len(ids))
         self._write(f"UPDATE reports SET hidden = 1 WHERE id IN ({marks})", *ids)
 
+    def add_sign(self, event, chat, kind, at):
+        """How somebody found the road of a notice. The newest answer of a person replaces the one before."""
+        self._write("INSERT OR REPLACE INTO signs VALUES (?, ?, ?, ?)", event, chat, kind, at)
+
+    def signs(self, event, since):
+        """Without the chat: nobody else needs to know who said it."""
+        return self._read("SELECT kind, at FROM signs WHERE event = ? AND at > ?", event, since)
+
+    def drop_signs(self, before):
+        self._write("DELETE FROM signs WHERE at <= ?", before)
+
     def drop_reports(self, before):
         self._write("DELETE FROM reports WHERE at <= ?", before)
 
@@ -285,7 +298,7 @@ class Store:
     def forget(self, chat):
         """Delete everything known about a person."""
         with self._lock, self._db:
-            for table in ("subscriptions", "deliveries", "told", "reports", "departures", "editors"):
+            for table in ("subscriptions", "deliveries", "told", "reports", "signs", "departures", "editors"):
                 self._db.execute(f"DELETE FROM {table} WHERE chat = ?", (chat,))
 
     # Departures: who asked for a message before leaving, one for each trip. They are deleted when it ends.

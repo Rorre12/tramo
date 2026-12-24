@@ -410,7 +410,7 @@ class FromTelegram(unittest.TestCase):
         self.desk = Desk(self.store, TRIPS, self.clock, self.bot)
         self.room = self.bot.newsroom = Newsroom(self.bot, self.desk)
         self.screens = []
-        self.api.send = lambda chat, text, **options: (self.api.sent.append((chat, text)), self.screens.append(options.get("reply_markup")))
+        self.api.send = lambda chat, text, **options: (self.api.sent.append((chat, text)), chat != 1 and self.screens.append(options.get("reply_markup")))  # 1 is a traveller
         self.store.toggle(1, "pichucalco")
         word, _ = self.room.invite()
         self.write(f"/start editor_{word}")
@@ -475,7 +475,7 @@ class FromTelegram(unittest.TestCase):
         self.write("en la luna")
         self.assertIn("No encontré ese lugar", self.api.sent[-1][1])
         self.write("pichucalco a ixtacomitán")
-        self.assertIn("km 81+600 a km 91+800", self.api.sent[-1][1])
+        self.assertIn("km 82+400 a km 92+800", self.api.sent[-1][1])
         self.press("Cambiar estado" if "Falta el estado" not in self.api.sent[-1][1] else "Elegir estado")
         self.press("Paso en un carril")
         self.press("Cambiar hora")

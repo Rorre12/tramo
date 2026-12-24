@@ -249,9 +249,15 @@ def compare(roads, state, closes, nets, places, large):
             pieces = [(t[0], t[1], t[-1], False) for t in trial]
             shut = {s for s, (i, low, high) in closes.items() for name, start, end, _ in pieces
                     if ids[i] == name and low <= end and start <= high}
-            # The engine closes whole links, so the comparison closes the same metres.
-            spans = [(i, low, high) for name, start, end, _ in pieces for i, low, high in reach.spans(paved, name, start, end)]
-            shut |= {s for s, (i, low, high) in closes.items() if any(i == j and low >= x - 1 and high <= y + 1 for j, x, y in spans)}
+            # The engine closes whole links, and the two sides of a divided road are cut at different points: until both
+            # close the same metres, each one also closes what the other did.
+            while True:
+                spans = {span for name, start, end, _ in pieces for span in reach.spans(paved, name, start, end)}
+                more = {s for s, (i, low, high) in closes.items() if any(i == j and low >= x - 1 and high <= y + 1 for j, x, y in spans)}
+                if more <= shut:
+                    break
+                shut |= more
+                pieces = sorted({(ids[i], (low + high) / 2, (low + high) / 2, False) for i, low, high in (closes[s] for s in shut)})
             use = np.array([u and s not in shut for s, u in enumerate(usable)])
             n = len(number)
             rows, cols = np.concatenate([a[use], b[use]]), np.concatenate([b[use], a[use]])

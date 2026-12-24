@@ -3,7 +3,7 @@ import logging
 from collections import Counter
 from urllib.parse import urlsplit
 
-from tramo import reports
+from tramo import reports, signs
 from tramo.config import spoken_time
 from tramo.press import OUTLETS
 from tramo.reach import NAMED
@@ -123,8 +123,8 @@ def steps(history):
     return [n for i, n in enumerate(history) if i == len(history) - 1 or not i or (n["status"], n["text"]) != (history[i + 1]["status"], history[i + 1]["text"])]
 
 
-def board(store, trips, now):
-    """Events on screen and the state of every trip that has one.
+def board(store, trips, now, also=()):
+    """Events on screen and the state of every trip from Tuxtla that has one, and of the trips in `also`.
 
     A trip that is not listed has no notices. That is not "open": silence is not a
     confirmation.
@@ -138,8 +138,8 @@ def board(store, trips, now):
             if far:  # here the largest ones; all of them go together at the end
                 far = {**far, "towns": sorted(far["towns"], key=lambda t: not t["paved"])[:NAMED]}
         events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
-                       "trips": trips.crossing(s for s, *_ in pieces), **trips.place(*spot(latest)),
-                       "reach": far,
+                       "trips": trips.crossing(trips.both_sides(pieces), also), **trips.place(*spot(latest)),
+                       "reach": far, "sign": None if over else signs.of(store, latest, now),
                        "history": [public(n, trips, now) for n in steps(history)[1:]]})
     states = {}
     for trip in {t for e in events for t in e["trips"]}:
@@ -183,9 +183,8 @@ def message(notice, trips, mine, replay=False, events=()):
     `mine` are the trips this person follows, among those the notice affects.
     """
     lines = [REPLAY_LABEL, ""] if replay else []
-    names = [trips.by_id[t]["name"] for t in mine]
     lines += [f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
-              f"{'Tu viaje' if len(names) == 1 else 'Tus viajes'}: Tuxtla a {', '.join(names)}", "",
+              f"{'Tu viaje' if len(mine) == 1 else 'Tus viajes'}: {trips.journeys(mine)}", "",
               notice["text"], "",
               f"Lo dice: {says(notice)}, {spoken_time(notice['published_at'])}",
               *(dict.fromkeys(v["url"] for v in notice["voices"]) or [notice["url"]])]

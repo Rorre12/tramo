@@ -14,7 +14,7 @@ from tramo.trips import fold
 
 RECENT = 3              # days during which a bulletin is still news
 FRESH = 45 * 60         # a station speaks every 15 minutes; after this its rain is not of now
-ORIGIN = "07101"        # Tuxtla Gutiérrez: every trip leaves from there, so to name it says nothing
+ORIGIN = "07101"        # Tuxtla Gutiérrez: almost every bulletin names it, because it is where they are written
 LONGEST = 420           # characters of a quote
 # "avenida Juárez" and "Benito Juárez" are not the municipality of Juárez
 NOT_A_TOWN = re.compile(r"\b(?:benito|emiliano|avenida|av\.|calle|colonia|barrio|bulevar|escuela|presas?|la|una)\s+$", re.I)

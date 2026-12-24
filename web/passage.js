@@ -73,7 +73,7 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
   function load() {
     return loading ??= (async () => {
       const { createMap } = await import('./map.js')
-      const fresh = await createMap({ box: nodes.tiles, places: state().places, room, forecast, onplace, onway, onsign, onkm, onlabel: words, ontip: tell })
+      const fresh = await createMap({ box: nodes.tiles, places: () => state().places, room, forecast, onplace, onway, onsign, onkm, onlabel: words, ontip: tell })
       const { way, trip, board, leaving } = state()
       fresh.resize(); fresh.hour(leaving); fresh.show(way, trip, board); fresh.here(scene.here(), false); fresh.reveal(false); fresh.layers(on, cloudy); fresh.frame(whole, 0)
       await fresh.settled()

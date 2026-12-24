@@ -294,7 +294,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     map.getSource('block').setData(many(board.events.flatMap(e => e.lines.map(l => line(l, { state: e.state })))))
     dots(board.reach)
     const near = new Set(way.stops.map(s => s.name))
-    map.getSource('places').setData(many(places.map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
+    map.getSource('places').setData(many(places().map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
     const rest = ['!', ['in', ['get', 'name'], ['literal', [...near]]]]
     map.setFilter('places', rest); map.setFilter('names', ['all', rest, SOME])
     marks.forEach(m => m.remove())

@@ -1,6 +1,6 @@
 // A trip to pass on: a picture that says what happened, who says it and until when, and a code to see it live.
 // It never says "open" nor "no notices": a picture goes from chat to chat for days, and that would grow old badly.
-import { STATE, dot, duration, hour, number, when } from './common.js'
+import { STATE, dot, duration, hour, number, startName, when } from './common.js'
 import { qr, squares } from './qr.js'
 import { css, tones } from './sky.js'
 import { sunAt } from './way.js'
@@ -16,12 +16,12 @@ export const isLocal = address => /^https?:\/\/(localhost|127\.|10\.|192\.168\.|
 /** What the message says. Without a notice it only invites to look. */
 export function shareText({ board, trip, event }) {
   const link = addressOf(board, trip)
-  if (!event) return `De Tuxtla a ${trip.name}: míralo antes de salir. ${link}`
+  if (!event) return `De ${startName(trip)} a ${trip.name}: míralo antes de salir. ${link}`
   const until = `${event.expired ? 'El aviso venció' : 'Vale hasta'} ${dot(when(event.expires_at, board.now))}`
   return `${STATE[event.state]}: ${event.where}. Lo dice ${event.source}, ${dot(when(event.published_at, board.now))} ${until} Míralo al momento: ${link}`
 }
 export const leavingText = ({ board, trip, way, leaving }) =>
-  `Salgo de Tuxtla a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
+  `Salgo de ${startName(trip)} a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
 
 /** Text in lines that fit. The last one ends with dots if there is more. */
 function lines(pen, text, wide, most) {
@@ -54,7 +54,7 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
   const shade = pen.createLinearGradient(0, 0, 0, foot); shade.addColorStop(0, '#06211fd9'); shade.addColorStop(event ? .8 : .45, '#06211fb3'); shade.addColorStop(1, '#06211f00')
   pen.fillStyle = shade; pen.fillRect(0, 0, W, foot)
 
-  let y = write('De Tuxtla a', SIDE, 70, 44, 500, '#ffffffe0')
+  let y = write(`De ${startName(trip)} a`, SIDE, 70, 44, 500, '#ffffffe0')
   let size = 116; pen.font = `700 ${size}px ${FONT}`
   while (pen.measureText(trip.name).width > W - SIDE * 2 && size > 62) pen.font = `700 ${size -= 4}px ${FONT}`
   y = write(trip.name, SIDE, y - 4, size, 700) + 26

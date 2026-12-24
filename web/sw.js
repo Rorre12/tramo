@@ -13,7 +13,7 @@ addEventListener('fetch', event => {
   if (request.method !== 'GET') return
   if (FONTS.test(url.origin)) return event.respondWith(caches.open(NAME).then(async cache => await cache.match(request.url) ?? fetch(request).then(fresh => { if (fresh.ok) cache.put(request.url, fresh.clone()); return fresh })))
   const path = url.href.startsWith(registration.scope) ? url.pathname.slice(new URL(registration.scope).pathname.length) : null
-  if (path !== null && KEPT.test(path) && !path.startsWith('editor')) event.respondWith(answer(event, url.origin + url.pathname))
+  if (path !== null && KEPT.test(path) && !path.startsWith('editor')) event.respondWith(answer(event, url.origin + url.pathname + (url.searchParams.has('from') ? '?from=' + url.searchParams.get('from') : '')))
 })
 
 async function answer(event, key) {

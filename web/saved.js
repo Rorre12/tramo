@@ -1,5 +1,5 @@
 // A trip that goes with you: what is kept in the phone, and what happens to a notice while nobody can read a newer one.
-import { api, when } from './common.js'
+import { api, leavingFrom, startOf, when } from './common.js'
 
 /** Browsers only keep pages that came by a safe address (https, or this same computer). */
 export const canSave = isSecureContext && 'serviceWorker' in navigator && 'caches' in globalThis
@@ -10,11 +10,13 @@ export function createSaved(store) {
   if (canSave && Object.keys(list).length) navigator.serviceWorker.register('sw.js').catch(() => {})
   return {
     at: id => list[id],
+    trips: () => Object.keys(list),
+    starts: () => Object.keys(list).map(startOf),
     async save(id) {
       await navigator.serviceWorker.register('sw.js')
       await navigator.serviceWorker.ready
       if (!navigator.serviceWorker.controller) await new Promise(done => { navigator.serviceWorker.addEventListener('controllerchange', done, { once: true }); setTimeout(done, 3000) })
-      const [board] = await Promise.all([api('/board'), api('/trips/' + id), api('/places'), api('/rain')])
+      const from = leavingFrom(startOf(id)), [board] = await Promise.all([api('/board' + from), api('/trips/' + id), api('/places' + from), api('/rain' + from)])
       if (board.saved || !await caches.match(new URL('api/trips/' + id, document.baseURI).href)) throw new Error('not kept')
       // The letters were asked for before there was anybody to keep them
       const letters = [...document.querySelectorAll('link[rel=stylesheet][href^="https://fonts."]')].map(l => l.href).concat(performance.getEntriesByType('resource').map(r => r.name).filter(name => name.startsWith('https://fonts.gstatic.com/')))

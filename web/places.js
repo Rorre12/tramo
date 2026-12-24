@@ -1,5 +1,5 @@
 // Where to: the notices first, then your trips, and all the destinations by region or by name.
-import { STATE, ago, dayWord, duration, el, icon, put, shape, shortHour } from './common.js'
+import { STATE, ago, dayWord, duration, el, icon, put, shape, shortHour, wayBack } from './common.js'
 import { calm, sheet } from './motion.js'
 import { find, prepare } from './search.js'
 import { css, tones } from './sky.js'
@@ -12,14 +12,53 @@ function otherWay(detour) {
   return `Otro camino, ${time}${!['none', 'open'].includes(detour.state) ? ', también con aviso' : detour.dirt_km >= 1 ? ', con terracería' : ''}`
 }
 
-export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
-  const all = prepare(places), by = new Map(places.map(p => [p.id, p])), regions = [...new Set(places.map(p => p.region))].sort((a, b) => a.localeCompare(b, 'es'))
+const byName = (a, b) => a.name.localeCompare(b.name, 'es')
+
+/** `onstart` gives what there is from another place: { places, starts, start, board, rain }. Nothing changes outside until a trip is chosen. */
+export function createPicker({ dialog, wide, store, onpick, onmap, onstart }) {
+  let places = [], all = [], by = new Map(), regions = [], starts = [], start = null, asking = false
   let board = null, rain = null, at = 0, current = null, shownAll = false
-  const input = el('input', { type: 'search', placeholder: `Busca entre ${places.length} destinos`, 'aria-label': 'Buscar destino', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'go' })
+  const input = el('input', { type: 'search', autocomplete: 'off', autocapitalize: 'words', spellcheck: 'false', enterkeyhint: 'go' })
   const list = el('div', { class: 'list' }), found = el('p', { class: 'sr', role: 'status' })
-  const title = el('h2', { id: 'picker-title', tabindex: -1 }, '¿A dónde vas?')
-  put(dialog, el('div', { class: 'handle', 'aria-hidden': 'true' }), el('div', { class: 'head' }, el('div', {}, title, el('button', { type: 'button', class: 'x', 'aria-label': 'Cerrar', onclick: () => close() }, icon('close', 22))),
+  const title = el('h2', { id: 'picker-title', tabindex: -1 }), depart = el('div', { class: 'depart' })
+  put(dialog, el('div', { class: 'handle', 'aria-hidden': 'true' }), el('div', { class: 'head' }, el('div', {}, title, el('button', { type: 'button', class: 'x', 'aria-label': 'Cerrar', onclick: () => close() }, icon('close', 22))), depart,
     el('label', { class: 'search' }, icon('search', 20), input), found), list)
+
+  /** Whose destinations these are. */
+  function from(fresh) {
+    ({ places, starts, board, rain } = fresh); start = starts.find(p => p.id === fresh.start); asking = false
+    all = prepare(places); by = new Map(places.map(p => [p.id, p])); regions = [...new Set(places.map(p => p.region))].sort((a, b) => a.localeCompare(b, 'es'))
+  }
+
+  // ---- Where the trip starts: Tuxtla, unless somebody says something else
+
+  function face() {
+    title.textContent = asking ? '¿De dónde sales?' : '¿A dónde vas?'
+    input.placeholder = asking ? 'Busca tu punto de salida' : `Busca entre ${places.length} destinos`
+    input.setAttribute('aria-label', asking ? 'Buscar punto de salida' : 'Buscar destino')
+    put(depart, ...asking ? [el('button', { type: 'button', class: 'pill', onclick: () => turn(false) }, icon('left', 18), 'Volver a los destinos')] : [
+      el('button', { type: 'button', class: 'pill', 'aria-label': `Sales de ${start.name}. Cambiar el punto de salida`, onclick: () => turn(true) }, icon('start', 18), el('span', {}, 'Desde ', el('b', {}, start.name)), icon('down', 18)),
+      current ? el('button', { type: 'button', class: 'pill', onclick: () => pick(wayBack(current)) }, icon('back', 18), 'Ver el regreso') : null])
+  }
+  function turn(value) {
+    asking = value; input.value = ''; found.textContent = ''; face(); full(); list.scrollTop = 0
+    if (wide.matches) input.focus(); else title.focus({ preventScroll: true })
+  }
+  async function leave(id) {
+    if (id === start.id) return turn(false)
+    list.classList.add('busy')
+    try {
+      const fresh = await onstart(id)
+      if (!asking) return // the window was closed, or somebody went back
+      from(fresh); store.write('starts', [id, ...store.read('starts', []).filter(x => x !== id)].slice(0, 3)); turn(false)
+    } catch { found.textContent = ''; list.prepend(el('p', { class: 'soft', role: 'alert' }, 'No pudimos cambiar el punto de salida. Revisa tu conexión.')) } finally { list.classList.remove('busy') }
+  }
+  const origins = some => el('ul', {}, ...some.map(p => el('li', {}, el('button', { type: 'button', class: 'place origin', 'aria-current': p === start ? 'true' : null, onclick: () => leave(p.id) }, icon('start', 20), el('span', {}, el('b', {}, p.name), el('small', {}, p.region))))))
+  function fromWhere() {
+    const used = [...new Set(['tuxtla', start.id, ...store.read('starts', [])])].map(id => starts.find(p => p.id === id)).filter(Boolean)
+    const big = [...starts].filter(p => !used.includes(p)).sort((a, b) => b.people - a.people).slice(0, 6)
+    put(list, group('Tus puntos de salida', origins(used)), group('Los más grandes', origins(big)), group('Todos', origins([...starts].sort(byName))))
+  }
 
   // ---- One destination: a small window with its mountain, under the sky of the hour you would be on the way
 
@@ -55,7 +94,7 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
     }), events.length > some.length ? el('button', { type: 'button', class: 'more', onclick: () => { shownAll = true; full() } }, `Ver los ${events.length} avisos`) : null)
   }
   function mine() {
-    const pinned = store.read('pinned', []).filter(id => by.has(id)), recent = store.read('recent', []).filter(id => by.has(id) && !pinned.includes(id)), ids = [...pinned, ...recent]
+    const pinned = store.read('pinned', []).filter(id => by.has(id)), recent = store.read('recent', []).filter(id => by.has(id) && !pinned.includes(id)).slice(0, 4), ids = [...pinned, ...recent]
     if (!ids.length) return group('Los más grandes', rows([...places].sort((a, b) => b.people - a.people).slice(0, 5))) // the first visit
     const keep = id => { const on = pinned.includes(id); return el('button', { type: 'button', class: 'keep', 'aria-pressed': String(on), 'aria-label': on ? `Quitar ${by.get(id).name} de fijos` : `Fijar ${by.get(id).name}`, onclick: () => { store.write('pinned', on ? pinned.filter(x => x !== id) : [...pinned, id]); full(); list.querySelector(`[data-keep="${id}"]`)?.focus() }, 'data-keep': id }, icon('keep', 20)) }
     return group(el('h3', {}, 'Tus viajes', recent.length ? el('button', { type: 'button', class: 'more', onclick: () => { store.write('recent', []); full() } }, 'Borrar recientes') : null), el('ul', {}, ...ids.map(id => row(by.get(id), { extra: keep(id) }))))
@@ -63,6 +102,7 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
   /** The biggest towns of a region that fit in one line. */
   const few = some => { const names = []; for (const { name } of some) if (names.length < 3 && [...names, name].join(', ').length < 29) names.push(name); const rest = some.length - names.length; return names.join(', ') + (rest ? ` y ${rest} más` : '') }
   function full() {
+    if (asking) return fromWhere()
     const y = list.scrollTop
     put(list, notices(), mine(),
       group('Todos los destinos', ...regions.map(name => {
@@ -78,14 +118,14 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
   function search() {
     const text = input.value.trim()
     if (!text) { found.textContent = ''; return full() }
-    const some = find(all, text), sure = some[0]?.points >= 50
+    const some = find(asking ? prepare(starts) : all, text), sure = some[0]?.points >= 50
     found.textContent = some.length ? `${some.length} ${some.length === 1 ? 'resultado' : 'resultados'}` : 'Sin resultados'
-    put(list, some.length ? group(sure ? null : `¿Quisiste decir…?`, rows(some.map(r => r.place))) : el('div', { class: 'empty' }, icon('search', 26), el('b', {}, `No encontramos “${text}”`), el('p', {}, 'Tramo tiene los viajes de Tuxtla a la cabecera de cada municipio. Prueba con el municipio al que pertenece tu pueblo.')))
+    put(list, some.length ? group(sure ? null : `¿Quisiste decir…?`, asking ? origins(some.map(r => starts.find(p => p.id === r.place.id))) : rows(some.map(r => r.place))) : el('div', { class: 'empty' }, icon('search', 26), el('b', {}, `No encontramos “${text}”`), el('p', {}, 'Tramo conoce los viajes entre las cabeceras de los municipios. Prueba con el municipio al que pertenece tu pueblo.')))
     list.scrollTop = 0
     if (!calm.matches) list.querySelectorAll('li').forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: i * 28, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }
   input.addEventListener('input', search)
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const [first] = find(all, input.value); if (first) pick(first.place.id) } })
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { const [first] = find(asking ? prepare(starts) : all, input.value); if (first) asking ? leave(first.place.id) : pick(first.place.id) } })
 
   // ---- It opens and closes like the sheet of the trip: it can be pulled down
 
@@ -93,8 +133,8 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
   const pull = sheet({ el: dialog, body: list, stops: () => [0, innerHeight], onlevel: i => { if (i && dialog.open && !closing) close() },
     onmove: y => dialog.style.setProperty('--shade', Math.max(0, 1 - y / innerHeight).toFixed(3)) })
   function open(state) {
-    ({ board, rain, at, current } = state)
-    input.value = ''; shownAll = false; full(); found.textContent = ''
+    from(state); ({ at, current } = state)
+    input.value = ''; shownAll = false; face(); full(); found.textContent = ''
     pull.resize(wide.matches); dialog.showModal(); list.scrollTop = 0
     history.pushState({ picker: true }, '')
     if (wide.matches) input.focus(); else { title.focus({ preventScroll: true }); pull.go(0) }
@@ -118,5 +158,5 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
   dialog.addEventListener('click', e => { if (e.target === dialog) { const r = dialog.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close() } })
   addEventListener('popstate', () => { if (dialog.open && !closing) close(true) })
   const pick = id => close().then(() => onpick(id))
-  return { open, close, update(state) { if (dialog.open) { ({ board, rain } = { board, rain, ...state }); if (!input.value) full() } } }
+  return { open, close, update(state) { if (dialog.open && state.start === start.id && !asking) { ({ board, rain } = { board, rain, ...state }); if (!input.value) full() } } }
 }

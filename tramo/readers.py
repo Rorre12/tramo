@@ -8,7 +8,7 @@ import threading
 import time
 from datetime import datetime
 
-from tramo import civil, claims, instagram, reports, sources
+from tramo import civil, claims, instagram, reports, signs, sources, traffic
 from tramo.config import CHIAPAS
 from tramo.press import NEWS, OUTLETS, Press, marks
 from tramo.same import place_of
@@ -21,8 +21,9 @@ SOURCES = {"instagram": ("Instagram de Protección Civil", 2 * MINUTE),  # first
            "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE),
            "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR),
            "press": ("Noticias de carreteras", 2 * MINUTE),
+           "traffic": ("Tránsito en los cierres, TomTom", 10 * MINUTE),
            "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE)}  # the last ones, because they are many
-LANES = {"posts": ("instagram",), "media": ("press", "bulletins"), "weather": ("forecast", "fronts", "rivers", "stations")}
+LANES = {"posts": ("instagram",), "media": ("press", "bulletins"), "weather": ("traffic", "forecast", "fronts", "rivers", "stations")}
 VOICES = LANES["posts"] + LANES["media"]  # who says how a road is
 # When something happened not long ago: a closure that goes on, or that waits for one more voice
 HURRY = {"press": MINUTE, "bulletins": 5 * MINUTE}
@@ -42,10 +43,12 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 
 
 class Readers:
-    def __init__(self, store, trips, clock, fetch=sources.fetch, posts=None):
+    def __init__(self, store, trips, clock, fetch=sources.fetch, posts=None, flow=None):
         self.store, self.trips, self.clock, self.fetch, self._count = store, trips, clock, fetch, threading.Lock()
         self.posts = posts or (instagram.connected() if fetch is sources.fetch else None)  # how to ask for the posts of Civil Protection
-        self.sources = {key: source for key, source in SOURCES.items() if key != "instagram" or self.posts}
+        self.flow = flow or (traffic.connected() if fetch is sources.fetch else None)  # how to ask for the traffic of a point
+        self.sources = {key: source for key, source in SOURCES.items() if {"instagram": self.posts, "traffic": self.flow}.get(key, True)}
+        self.shut = dict  # the closures on screen: {event: (lon, lat)}
         # One outlet that hangs makes all of them wait, so here the patience is short. An invented page needs no rest.
         self.press = (Press(trips, lambda url: sources.fetch_new(url)[0], time.sleep, sources.fetch_new) if fetch is sources.fetch else
                       Press(trips, fetch, lambda seconds: None))
@@ -76,6 +79,9 @@ class Readers:
 
     def _recall(self):
         """Start with the last thing that was read, with its true time, and not from nothing."""
+        if self.store.kept("roads")[1] != self.trips.edition:  # what was read speaks of sections that may not exist any more: it is read again
+            self.store.drop_articles(float("inf"))
+            self.store.keep("roads", self.clock.now(), self.trips.edition)
         for key, name in (("forecast", "hours"), ("fronts", "front"), ("rivers", "flows"),
                           ("bulletins", "bulletins"), ("stations", "stations")):
             read_at, value = self.store.kept(key)
@@ -208,6 +214,9 @@ class Readers:
         self._new_edition()
         self.store.keep("rivers", self.clock.now(), self.flows)
 
+    def read_traffic(self):
+        traffic.look(self.store, self.shut(), self.clock.now(), self.flow)
+
     def _due(self, key, now, hurry):
         """Whether it is time to read a source. In a hurry it comes sooner, unless the source is failing."""
         return now >= self._next[key] or bool(hurry and key in HURRY and not self._failures[key] and now - self._tried[key] >= HURRY[key])
@@ -252,6 +261,7 @@ class Readers:
                     lanes[name].start()
             try:
                 self.store.drop_reports(self.clock.now() - reports.LIFE)
+                self.store.drop_signs(self.clock.now() - signs.LIFE)
                 self.store.drop_readings(self.clock.now() - LOG_LASTS)
                 self.store.drop_articles(self.clock.now() - ARTICLES_LAST)
             except Exception:  # whatever happens, it tries again

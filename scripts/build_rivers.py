@@ -1,6 +1,7 @@
 """Write data/rivers.json: some large rivers that the roads cross, and how much water is a lot for each one.
 
-Usage: python scripts/build_rivers.py   (after build_state.py; it takes about ten minutes)
+Usage: python scripts/build_rivers.py [--roads]   (after build_state.py; it takes about ten minutes)
+With --roads the flows stay as they were and only the roads that cross each river are found again.
 
 Flow: GloFAS, Copernicus Emergency Management Service, through https://open-meteo.com/en/docs/flood-api
 (CC BY 4.0, free for non-commercial use). It is a model with cells of 5 km, not a gauge in the river.
@@ -22,6 +23,7 @@ ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT))
 from tramo.kilometre import Road  # noqa: E402
 
+OUT = ROOT / "data" / "rivers.json"
 RIVERS = [  # name, where the road crosses it, cell of the model
     ("Santo Domingo", (-92.996, 16.6318), (16.525, -93.025)),
     ("La Venta", (-93.6213, 16.5873), (16.675, -93.625)),
@@ -44,9 +46,24 @@ TOUCH_M = 20       # further than this, the road only passes near the bridge
 PAUSE = 40         # seconds: ten years of one river are many of the calls that the service gives each minute
 
 
-def main():
+def write(found):
+    lines = ",\n".join(json.dumps(river, ensure_ascii=False) for river in found)
+    OUT.write_text('{"credit": "GloFAS, Copernicus, con datos de Open-Meteo",\n"rivers": [\n' + lines + "\n]}\n", encoding="utf-8")
+
+
+def crossing(roads, lon, lat):
+    """{section: metre} of the roads that go over a river at a point."""
+    near = {key: road.nearest(lon, lat) for key, road in roads.items()}
+    return {key: round(metre) for key, (metre, away) in near.items() if away < TOUCH_M}
+
+
+def main(only_roads=False):
     sections = json.loads((ROOT / "data" / "state.json").read_text(encoding="utf-8"))["sections"]
     roads = {key: Road(s["line"], s["metres"], s["posts"]) for key, s in sections.items()}
+    if only_roads:
+        rivers = [{**river, "sections": crossing(roads, *river["point"])} for river in json.loads(OUT.read_text(encoding="utf-8"))["rivers"]]
+        print(f"{len(rivers)} rivers over {sum(len(river['sections']) for river in rivers)} sections")
+        return write([river for river in rivers if river["sections"]])
     found = []
     for i, (name, (lon, lat), cell) in enumerate(RIVERS):
         if i:
@@ -55,19 +72,14 @@ def main():
             answer = json.load(response)
         flows = np.array([f for f in answer["daily"]["river_discharge"] if f is not None])
         normal, much = np.median(flows), np.percentile(flows, A_LOT)
-        crossed = {}
-        for key, road in roads.items():
-            metre, away = road.nearest(lon, lat)
-            if away < TOUCH_M:
-                crossed[key] = round(metre)
+        crossed = crossing(roads, lon, lat)
         keep = normal >= SMALLEST and crossed
         print(f"{name} {cell} -> {answer['latitude']:.3f},{answer['longitude']:.3f}: {len(flows)} days, normal {normal:.1f}, "
               f"a lot {much:.1f} m3/s, {len(crossed)} sections{'' if keep else ', LEFT OUT'}", flush=True)
         if keep:
             found.append({"name": name, "point": [lon, lat], "cell": cell, "normal": round(float(normal), 1), "much": round(float(much), 1), "sections": crossed})
-    lines = ",\n".join(json.dumps(river, ensure_ascii=False) for river in found)
-    (ROOT / "data" / "rivers.json").write_text('{"credit": "GloFAS, Copernicus, con datos de Open-Meteo",\n"rivers": [\n' + lines + "\n]}\n", encoding="utf-8")
+    write(found)
 
 
 if __name__ == "__main__":
-    main()
+    main("--roads" in sys.argv[1:])

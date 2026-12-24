@@ -1,4 +1,4 @@
-// A way to a place, measured in kilometres from Tuxtla, and what is found along it: heights, towns, sun and rain.
+// A way to a place, measured in kilometres from its start, and what is found along it: heights, towns, sun and rain.
 import { clamp, mix, smooth } from './motion.js'
 
 const RAD = Math.PI / 180

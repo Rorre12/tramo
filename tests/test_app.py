@@ -205,7 +205,8 @@ class WhoIsLeftFar(unittest.TestCase):
         self.assertEqual(TRIPS.reach.after(one + two), TRIPS.reach.after(two + one))
 
     def test_a_town_with_one_road(self):  # Unión Juárez, on the Tacaná volcano
-        far = TRIPS.reach.after(TRIPS.cover(TRIPS.by_id["union-juarez"]["routes"][0][-1].lstrip("-")))
+        last = next(s for s in reversed(TRIPS.by_id["union-juarez"]["routes"][0]) if TRIPS.lengths[s.lstrip("-")] > 2000)
+        far = TRIPS.reach.after(TRIPS.cover(last.lstrip("-")))
         town = next(t for t in far["towns"] if t["name"] == "Unión Juárez")
         self.assertEqual((town["after"], town["dirt"]), (None, None))
         self.assertIn("Unión Juárez", far["alone"]["names"])

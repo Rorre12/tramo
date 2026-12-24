@@ -1,20 +1,25 @@
-"""The places Tramo reaches from Tuxtla, and the network of roads that gets there.
+"""The places Tramo reaches, from Tuxtla or from any other of them, and the network of roads that gets there.
 
 A trip is a list of road sections, and trips share them: what happens on one
 section affects everyone who goes through it. The data comes from
 scripts/build_state.py.
+
+The trips from Tuxtla are worked out beforehand and are called like the place
+where they end: "pichucalco". The others are found on the network when somebody
+asks for them, and say both: "tapachula--comitan", "pichucalco--tuxtla".
 """
 import heapq
 import json
 import re
 import unicodedata
+import zlib
 from collections import defaultdict
 from difflib import get_close_matches
 from functools import lru_cache
 
 from tramo.config import ROOT
 from tramo.coverage import Coverage
-from tramo.kilometre import Road, find_kms
+from tramo.kilometre import Road, find_kms, metres_between
 from tramo.mountains import Mountains
 from tramo.reach import Reach
 from tramo.rivers import Rivers
@@ -27,6 +32,10 @@ GAP_MIN = 15          # between two towns of a way, unless they are municipal se
 WEAK = 15000, 5000, 1000  # people left far if a road closes there: three widths on the map of the state
 NEAR_DEG = .04        # about 4 km: closer than this, a way "goes through" a town
 TOUCH_M = 3000        # further than this from a road, nobody is pointing at it
+TO = "--"             # between the two places of a trip that does not start in Tuxtla
+SIDE_M, EDGE = 150, .002  # the two sides of a divided road run closer than this, in metres and in degrees
+APART_M = 3000        # and the same kilometre can be this far on each side, because each one was measured on its own
+TRIED, SLOWER = 4, 1.6  # to offer other ways: the longest sections avoided one by one, and how much longer they can take
 
 
 class UnknownPlace(ValueError):
@@ -45,6 +54,23 @@ def both(a, b):
     return f"{a} {'e' if re.match(r'h?i(?!e)', fold(b)) else 'y'} {b}"
 
 
+class Places(dict):
+    """The trips by their id. The ones from Tuxtla are always here, and they are the only ones in a list of all."""
+
+    def __init__(self, places, between):
+        super().__init__(places)
+        self.between = between
+
+    def __missing__(self, key):
+        return self.between(key)
+
+    def __contains__(self, key):
+        try:
+            return bool(self[key])
+        except KeyError:
+            return False
+
+
 class Trips:
     def __init__(self, path=ROOT / "data" / "state.json"):
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -52,8 +78,9 @@ class Trips:
         self.municipalities = json.loads(path.with_name("municipalities.json").read_text(encoding="utf-8"))
         self.coverage, self.rivers = Coverage(path.with_name("signal.json")), Rivers(path.with_name("rivers.json"))
         self.all, self.sections, self.credits = data["places"], data["sections"], data["credits"]
-        self.by_id = {p["id"]: p for p in self.all}
+        self.by_id = Places({p["id"]: p for p in self.all}, self._between)
         self.lengths = {s["id"]: s["metres"] for s in self.sections.values()}
+        self.edition = f"{zlib.crc32(json.dumps(self.lengths).encode()):x}"  # it changes if the roads are cut in another way
         self.roads = {s["id"]: Road(s["line"], s["metres"], s["posts"]) for s in self.sections.values()}
         # Municipalities so new that the weather service does not have them yet use a neighbour.
         self._forecast = {p["town"][:5]: p["forecast"] for p in self.all}
@@ -62,19 +89,88 @@ class Trips:
             if s["highway"] and s["posts"]:
                 key = fold(s["highway"]).replace(" ", "-")
                 self.highways[key].append(s["id"])
-                self.highway_names[key] = s["highway"]
-        self._next, self._users = defaultdict(list), defaultdict(set)
+                self.highway_names.setdefault(key, s["highway"])
+        self._next, self._any, self._users = defaultdict(list), defaultdict(list), defaultdict(set)
         for s in self.sections.values():
             a, b = s["ends"]
-            self._next[a].append((b, s["cost"], s["id"]))
-            if not s["one_way"]:
-                self._next[b].append((a, s["cost"], "-" + s["id"]))
+            for graph in (self._next, self._any):
+                graph[a].append((b, s["cost"], s["id"]))
+            # From other places, both sides of a motorway are the same road: a closure is told for the road.
+            for graph in (self._any,) if s["one_way"] else (self._next, self._any):
+                graph[b].append((a, s["cost"], "-" + s["id"]))
         for place in self.all:
             place["routes"] = [tuple(steps) for steps in place["routes"]]
             for step in place["routes"][0]:
                 self._users[step.lstrip("-")].add(place["id"])
             place["node"] = self._ends(place["routes"][0][-1])[1]
+        used = {step.lstrip("-") for p in self.all for way in p["routes"] for step in way}
+        for sections in self.highways.values():  # if a kilometre is on both sides of a road, it is told with the one of the usual trips
+            sections.sort(key=lambda s: s not in used)
+        self._sides = defaultdict(list)  # each side of a divided road: (section, west, south, east, north)
+        for s in self.sections.values():
+            if s["one_way"] and not s["minor"]:
+                lons, lats = zip(*s["line"])
+                self._sides[s["road"], s["toll"]].append((s["id"], min(lons) - EDGE, min(lats) - EDGE, max(lons) + EDGE, max(lats) + EDGE))
         self.origin = self._ends(self.all[0]["routes"][0][0])[0]
+        lon, lat = self.roads[(first := self.all[0]["routes"][0][0]).lstrip("-")].line[-1 if first[0] == "-" else 0]
+        self.tuxtla = {"id": "tuxtla", "name": "Tuxtla", "region": "Metropolitana", "town": "071010001", "forecast": "07101",
+                       "also": "Tuxtla Gutiérrez", "lon": lon, "lat": lat, "node": self.origin,
+                       "people": max(t["people"] for s in self.sections.values() for t in s["towns"] if t["id"] == "071010001")}
+        self.starts = {p["id"]: p for p in (self.tuxtla, *self.all)}
+        self._numbers = {str(int(p["town"][2:5])): p for p in self.starts.values()}
+
+    @lru_cache(maxsize=3000)
+    def _between(self, key):
+        """A trip that does not start in Tuxtla, from its id or its short one. As the others: its destination and its ways."""
+        start, _, end = str(key).partition(TO)
+        start, end = (self.starts.get(name) or self._numbers.get(name) for name in (start, end))
+        if not start or not end or start is end:
+            raise KeyError(key)
+        if start is self.tuxtla:
+            return self.by_id[end["id"]]
+        place = {**end, "id": start["id"] + TO + end["id"], "from": start}
+        if end is self.tuxtla:  # the ways back are the ones there
+            return {**place, "routes": [tuple(s[1:] if s[0] == "-" else "-" + s for s in reversed(way)) for way in start["routes"]]}
+        usual = self._way(start["node"], end["node"], frozenset())
+        if not usual:
+            raise KeyError(key)
+        return {**place, "routes": [usual, *self._others(start["node"], end["node"], usual)]}
+
+    def _others(self, start, end, usual):
+        """The ways worth offering besides the usual one: they avoid one of its longest sections and are really different."""
+        def minutes(steps):
+            return sum(self.sections[s.lstrip("-")]["minutes"] for s in steps)
+
+        found = []
+        for step in sorted(usual, key=lambda s: -self.lengths[s.lstrip("-")])[:TRIED]:
+            way = self._way(start, end, frozenset([step.lstrip("-")]))
+            if way and minutes(way) <= SLOWER * minutes(usual) and all(self._shared(way, w) < REALLY_OTHER for w in (usual, *found)):
+                found.append(way)
+        return sorted(found, key=minutes)[:2]
+
+    def start_of(self, place_id):
+        """The place where a trip starts."""
+        return self.by_id[place_id].get("from", self.tuxtla)
+
+    def short(self, place_id):
+        """The id of a trip in few letters, for the buttons of Telegram: '89--19'."""
+        place = self.by_id[place_id]
+        return TO.join(str(int(p["town"][2:5])) for p in (place["from"], place)) if "from" in place else place_id
+
+    def called(self, place_id):
+        """'Tuxtla a Pichucalco'"""
+        return f"{self.start_of(place_id)['name']} a {self.by_id[place_id]['name']}"
+
+    def journeys(self, ids):
+        """'Tuxtla a Pichucalco, Bochil; Tapachula a Comitán'"""
+        ends = {}
+        for trip in ids:
+            ends.setdefault(self.start_of(trip)["name"], []).append(self.by_id[trip]["name"])
+        return "; ".join(f"{start} a {', '.join(names)}" for start, names in ends.items())
+
+    def listed(self, mine):
+        """Some trips, always in the same order: first the ones from Tuxtla."""
+        return [t for t in self.by_id if t in mine] + sorted(t for t in mine if TO in t and t in self.by_id)
 
     def _ends(self, step):
         ends = self.sections[step.lstrip("-")]["ends"]
@@ -82,9 +178,12 @@ class Trips:
 
     # Ways
 
-    @lru_cache(maxsize=2000)
+    @lru_cache(maxsize=800)
     def route(self, place_id, steps):
         """A way to a place as the page shows it: length, time, towns, relief and risk points."""
+        return self._route(place_id, steps)
+
+    def _route(self, place_id, steps):
         place, metres, minutes = self.by_id[place_id], 0, 0
         line, relief, towns, floods, slides, parts = [], [], {}, {}, [], []
         toll = dirt = 0
@@ -130,10 +229,11 @@ class Trips:
             return {"name": name, "km": round(at / 1000, 1), "minutes": round(minute), "lon": lon, "lat": lat,
                     "forecast": self._forecast.get(town[:5], town[:5]), "people": people, "seat": seat}
 
-        chosen = [stop("Tuxtla", "07101", 0, 0, *line[0]),
+        start = place.get("from", self.tuxtla)
+        chosen = [stop(start["name"], start["town"], 0, 0, *line[0]),
                   stop(place["name"], place["town"], metres, minutes, *line[-1])]
         for t in sorted(towns.values(), key=lambda t: (not t["seat"], -t["people"])):
-            if t["id"] not in ("071010001", place["town"]) and all(
+            if t["id"] not in (start["town"], place["town"]) and all(
                     abs(t["minutes"] - c["minutes"]) >= (4 if t["seat"] else GAP_MIN) for c in chosen):
                 chosen.append(stop(t["name"], t["id"], t["at"], t["minutes"], t["lon"], t["lat"], t["people"], t["seat"]))
         return sorted(chosen, key=lambda s: s["km"])
@@ -141,16 +241,17 @@ class Trips:
     def usual(self, place_id):
         return self.route(place_id, self.by_id[place_id]["routes"][0])
 
-    @lru_cache(maxsize=64)
-    def _reached(self, closed):
-        """Cheapest way from Tuxtla to every junction without the closed sections: {node: (previous, step)}."""
-        best, came, done, queue = {self.origin: 0}, {}, set(), [(0, self.origin)]
+    @lru_cache(maxsize=128)
+    def _reached(self, closed, origin):
+        """Cheapest way from a junction to the others without the closed sections: {node: (previous, step)}."""
+        best, came, done, queue = {origin: 0}, {}, set(), [(0, origin)]
+        graph = self._next if origin == self.origin else self._any
         while queue:
             cost, node = heapq.heappop(queue)
             if node in done:
                 continue
             done.add(node)
-            for other, more, step in self._next[node]:
+            for other, more, step in graph[node]:
                 if step.lstrip("-") not in closed and cost + more < best.get(other, 1e9):
                     best[other], came[other] = cost + more, (node, step)
                     heapq.heappush(queue, (cost + more, other))
@@ -158,8 +259,11 @@ class Trips:
 
     def detour(self, place_id, closed):
         """The best way to a place without some sections, or None if no road here gets there."""
-        came, node, steps = self._reached(frozenset(closed)), self.by_id[place_id]["node"], []
-        while node != self.origin:
+        return self._way(self.start_of(place_id)["node"], self.by_id[place_id]["node"], frozenset(closed))
+
+    def _way(self, origin, node, closed):
+        came, steps = self._reached(closed, origin), []
+        while node != origin:
             if node not in came:
                 return None
             node, step = came[node]
@@ -196,10 +300,12 @@ class Trips:
         lengths = {s.lstrip("-"): self.sections[s.lstrip("-")]["metres"] for s in steps}
         return sum(lengths.get(s.lstrip("-"), 0) for s in others) / sum(lengths.values())
 
-    def crossing(self, sections):
-        """Ids of the places whose usual way goes through some sections."""
-        found = set().union(*(self._users[s] for s in sections))
-        return [p["id"] for p in self.all if p["id"] in found]
+    def crossing(self, sections, also=()):
+        """Ids of the trips from Tuxtla whose usual way goes through some sections, and of the ones in `also`."""
+        sections = set(sections)
+        found = set().union(*(self._users.get(s, ()) for s in sections))
+        return [p["id"] for p in self.all if p["id"] in found] + [
+            t for t in self.listed(also) if TO in t and not sections.isdisjoint(s.lstrip("-") for s in self.by_id[t]["routes"][0])]
 
     def without(self, sections):
         """The trips that go through some sections and how many more minutes they take without them, or None
@@ -214,12 +320,18 @@ class Trips:
                           "more_minutes": other and minutes(other) - minutes(self.by_id[place]["routes"][0])})
         return sorted(found, key=lambda f: (f["more_minutes"] is not None, -(f["more_minutes"] or 0)))
 
-    @lru_cache(maxsize=1)
-    def index(self):
+    def trips_from(self, start="tuxtla"):
+        """The ids of the trips that start in a place."""
+        if start not in self.starts:
+            raise KeyError(start)
+        return [p["id"] for p in self.all] if start == "tuxtla" else [start + TO + end for end in self.starts if end != start]
+
+    @lru_cache(maxsize=12)
+    def index(self, start="tuxtla"):
         """What the list of places needs to know, and nothing else."""
         found = []
-        for p in self.all:
-            way = self.usual(p["id"])
+        for p in map(self.by_id.__getitem__, self.trips_from(start)):
+            way = self._route(p["id"], p["routes"][0])
             found.append({**{k: p[k] for k in ("id", "name", "region", "also", "people", "lon", "lat")},
                           "km": way["km"], "minutes": way["minutes"], "toll": way["toll_km"] > 0,
                           "by": via(way, self.sections),
@@ -268,6 +380,17 @@ class Trips:
                 if len(word) > 4:
                     words.setdefault(word, []).append(name)
         return words
+
+    def trip_in(self, text):
+        """The trip of 'de Tapachula a Comitán', or None if it does not name the two places."""
+        for cut in re.finditer(r" a ", said := " " + re.sub(r"^de(sde)? ", "", fold(text)) + " "):
+            ends = [self._start_named(part.strip()) for part in (said[:cut.start()], said[cut.end():])]
+            if all(ends) and ends[0] != ends[1]:
+                return self._between(TO.join(ends))["id"]
+        return None
+
+    def _start_named(self, name):
+        return "tuxtla" if name in ("tuxtla", "tuxtla gutierrez") else self._names().get(name)
 
     def search(self, text, limit=6):
         """Places whose name is like the text, the closest first."""
@@ -323,9 +446,39 @@ class Trips:
         if not found:
             raise UnknownPlace("Ese kilómetro no está en los tramos que conocemos de esa carretera.")
         spans = sorted(self.roads[section].span for section, *_ in found)
-        if any(a[1] - b[0] > 1 for a, b in zip(spans, spans[1:])):  # two parts with their own numbers
+        if any(a[1] - b[0] > 1 for a, b in zip(spans, spans[1:])) and not self._divided([section for section, *_ in found]):  # two parts with their own numbers
             raise UnknownPlace("Ese kilómetro se repite en esa carretera: elige la parte.")
         return found if low < high else found[:1]
+
+    def _divided(self, sections):
+        """Whether the parts of a road where a kilometre is repeated are only its two sides, which run together."""
+        for i, a in enumerate(sections):
+            for b in sections[i + 1:]:
+                (a0, a1), (b0, b1) = self.roads[a].span, self.roads[b].span
+                low, high = max(a0, b0), min(a1, b1)
+                if high - low <= 1:
+                    continue
+                spots = [road.point_at(road.metres_at((low + high) / 2)[0]) for road in (self.roads[a], self.roads[b])]
+                if not (self.sections[a]["one_way"] and self.sections[b]["one_way"]) or metres_between(*spots) > APART_M:
+                    return False
+        return True
+
+    def both_sides(self, pieces):
+        """The sections of a notice and, on a divided road, the ones of its other side at the same place: a notice is of the road."""
+        found = [section for section, *_ in pieces]
+        for section, start, end, *_ in pieces:
+            s = self.sections[section]
+            if not s["one_way"] or s["minor"]:
+                continue
+            steps = max(1, round((end - start) / 1000))
+            for i in range(steps):
+                lon, lat = self.roads[section].point_at(start + (end - start) * (i + .5) / steps)
+                for other, west, south, east, north in self._sides[s["road"], s["toll"]]:
+                    if other not in found and west <= lon <= east and south <= lat <= north:
+                        at, away = self.roads[other].nearest(lon, lat)
+                        if away < SIDE_M and SIDE_M < at < self.lengths[other] - SIDE_M:
+                            found.append(other)
+        return found
 
     def place(self, ref, km_from=None, km_to=None):
         """Where a notice goes on the map. A single kilometre also shows some road around it."""
@@ -339,7 +492,7 @@ class Trips:
                 start, end = max(0, start - AROUND_M), min(road.metres, end + AROUND_M)
             lines.append(road.stretch(start, end))
         return {"lines": lines, "point": point, "approximate": any(rough for *_, rough in pieces),
-                "sections": [section for section, *_ in pieces]}
+                "sections": self.both_sides(pieces)}
 
     def where(self, ref, km_from=None, km_to=None):
         """'Federal 195, km 86+400, entre Pichucalco e Ixtacomitán'"""

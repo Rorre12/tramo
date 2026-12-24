@@ -138,11 +138,11 @@ def along(way, forecast, now):
         "risky": {code: hourly(forecast.get(code, []), now, "rain_mm")["rain_mm"] for code in sorted(risky)}}
 
 
-def everywhere(trips, forecast, now, closed=frozenset()):
+def everywhere(trips, forecast, now, closed=frozenset(), start="tuxtla"):
     """The rain of the whole state: the worst on the way to each place, by departure hour, and the
     one of each municipality, by hour. For the list of places and the map. The way is the usual
     one or, if it is closed, the other one we know."""
     fields = "rain_chance", "rain_mm"
     return {"from": now - now % HOUR,
-            "places": {p: hourly(departures(trips.advised(p, closed), forecast, now), now, *fields) for p in trips.by_id},
+            "places": {p: hourly(departures(trips.advised(p, closed), forecast, now), now, *fields) for p in trips.trips_from(start)},
             "municipalities": {code: hourly(hours, now, *fields) for code, hours in forecast.items()}}

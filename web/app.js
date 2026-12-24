@@ -1,5 +1,5 @@
 // The page: which trip, which way, which hour, and who has to know when one of them changes.
-import { STATE, ago, api, dateOf, dayName, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, stampOf, when } from './common.js'
+import { STATE, ago, api, dateOf, dayName, dayWord, dot, duration, el, hour, icon, link, number, people, put, shortHour, stampOf, startName, startOf, leavingFrom, when } from './common.js'
 import { FAR_NOTE, farRows, farText } from './far.js'
 import { createHours } from './hours.js'
 import { createLabels } from './labels.js'
@@ -19,7 +19,7 @@ const store = { // what you looked at stays in this phone, and works without per
 }
 
 const saved = createSaved(store)
-let board = null, places = [], trip = null, way = null, chosen = null, leaving = 0, riding = null, picker = null, passage = null, rain = null
+let board = null, places = [], starts = [], start = 'tuxtla', trip = null, way = null, chosen = null, leaving = 0, riding = null, picker = null, passage = null, rain = null
 
 // ---- Pieces
 
@@ -196,8 +196,8 @@ function long() {
 }
 new ResizeObserver(long).observe($('where')); document.fonts?.ready.then(long)
 function header() {
-  $('title').textContent = `De Tuxtla a ${trip.name}`
-  put($('where'), el('span', {}, el('small', {}, 'De Tuxtla a '), el('b', {}, trip.name)), icon('down', 22))
+  $('title').textContent = `De ${startName(trip)} a ${trip.name}`
+  put($('where'), el('span', {}, el('small', {}, `De ${startName(trip)} a `), el('b', {}, trip.name)), icon('down', 22))
   long()
   put($('ways'), trip.ways.length > 1 ? trip.ways.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
     w.kind === 'detour' ? icon('sign', 18) : w.state === 'none' ? null : el('span', { class: `dot ${w.state}` }, icon(w.state, 14), el('span', { class: 'sr' }, STATE[w.state])), `${w.name} `, el('span', {}, duration(w.minutes)))) : [])
@@ -439,7 +439,7 @@ function take(next, { quick = false, stay = false } = {}) {
   labels.show(way, signs); labels.hours(way, leaving); setTimeout(() => { if (!passage.shown) labels.enter() }, quick || calm.matches ? 0 : 520)
   header(); phrase(); fill(); controls()
   passage.way(now(), stay)
-  document.title = `Tuxtla a ${trip.name}${way.state === 'none' ? '' : `: ${STATE[way.state].toLowerCase()}`} | Tramo`
+  document.title = `${startName(trip)} a ${trip.name}${way.state === 'none' ? '' : `: ${STATE[way.state].toLowerCase()}`} | Tramo`
 }
 let asked = 0, ahead = 0 // seconds between the clock of the server and the one of this phone
 /** What was kept in the phone has the hour at which it was read, and the clock of the phone goes on. */
@@ -452,18 +452,19 @@ async function choose(id, { unasked, ...options } = {}) {
   const mine = ++asked, same = trip?.id === id ? way.name : null // with fresh data, who was looking at another way stays there
   document.body.classList.add('busy')
   try {
-    const fresh = await api('/trips/' + id)
+    const [fresh, elsewhere] = await Promise.all([api('/trips/' + id), startOf(id) === start ? null : from(startOf(id))])
     if (mine !== asked) return
+    if (elsewhere) { ({ places, starts, start, board, rain } = elsewhere); if (board.saved) { grow(board); alone() } passage.map?.rained() }
     fresh.ways.forEach(prepare)
     trip = fresh; board.now = Date.now() / 1000 + ahead
     if (fresh.saved) grow(board, trip); else if (!board.saved) saved.seen(id, board.read)
     if (location.hash.slice(1).split('/')[0] !== id) history.replaceState(history.state, '', '#' + id + (passage.shown ? '/mapa' : ''))
-    if (!unasked) store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 4))
+    if (!unasked) store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 8))
     take(trip.ways.find(w => w.name === same) ?? trip.ways[0], options)
-    say(`Tuxtla a ${trip.name}. ${STATE[way.state]}.`)
+    say(`${startName(trip)} a ${trip.name}. ${STATE[way.state]}.`)
   } catch (error) {
     if (!trip) throw error
-    if (mine === asked) note(`${navigator.onLine ? 'No pudimos abrir' : 'Sin conexión: no pudimos abrir'} el viaje a ${places.find(p => p.id === id)?.name ?? 'ese lugar'}.`, navigator.onLine ? 'caution' : 'offline')
+    if (mine === asked) note(`${navigator.onLine ? 'No pudimos abrir' : 'Sin conexión: no pudimos abrir'} el viaje a ${starts.find(p => p.id === id.split('--').at(-1))?.name ?? 'ese lugar'}.`, navigator.onLine ? 'caution' : 'offline')
   } finally { if (mine === asked) document.body.classList.remove('busy') }
 }
 function controls() {
@@ -508,11 +509,17 @@ function arrived() {
   wanted = null
 }
 /** The rain of the whole state, for the map and for the list of places. */
-const readRain = () => api('/rain').then(r => { rain = r; picker.update({ rain }); passage.map?.rained() }, () => {})
+const readRain = (of = start) => api('/rain' + leavingFrom(of)).then(r => { if (of !== start) return; rain = r; picker.update({ rain, start }); passage.map?.rained() }, () => {})
+/** Everything that depends on where the trips start. */
+async function from(id) {
+  const [board, list, rain] = await Promise.all([api('/board' + leavingFrom(id)), api('/places' + leavingFrom(id)), api('/rain' + leavingFrom(id)).catch(() => null)])
+  return { board: onTime(board), places: list.places, starts: list.starts, start: id, rain }
+}
 async function refresh() {
   if (!trip || board.replay || riding || hours.held) return
   try {
-    const fresh = await api('/board')
+    const of = start, fresh = await api('/board' + leavingFrom(of))
+    if (of !== start) return
     if (fresh.saved) return old()
     const news = b => JSON.stringify([b.events, b.reports, b.bulletins, readAt(b), Object.values(b.sources).map(s => s.late)]), same = news(fresh) === news(board)
     if (readAt(fresh) !== readAt(board)) readRain()
@@ -540,16 +547,27 @@ addEventListener('offline', () => { if (board && !board.replay) alone() }); addE
 
 // ---- Start
 
-async function start() {
-  const wanted = location.hash.slice(1).split('/')[0]
-  ;[board, { places }] = await Promise.all([api('/board'), api('/places')])
+/** Whether there is a trip with that name: a destination, or two different places. */
+function known(id) {
+  const [a, b] = id.includes('--') ? id.split('--') : ['tuxtla', id], some = id => starts.some(p => p.id === id)
+  return a !== b && some(a) && some(b) && !(id.includes('--') && a === 'tuxtla')
+}
+async function begin() {
+  const wanted = location.hash.slice(1).split('/')[0], recent = store.read('recent', [])
+  // An address can name a place that does not exist and, without a connection, only what was kept can be opened
+  let failed
+  for (const id of new Set([startOf(wanted || recent[0] || ''), ...saved.starts(), 'tuxtla'])) {
+    const found = await Promise.all([api('/board' + leavingFrom(id)), api('/places' + leavingFrom(id))]).catch(error => { failed = error })
+    if (found) { [board, { places, starts }] = found; start = id; break }
+  }
+  if (!board) throw failed
   onTime(board)
   if (board.saved) { grow(board); lost = true }
-  const known = id => places.some(p => p.id === id)
-  const before = known(wanted) ? wanted : store.read('recent', []).find(known), id = before ?? 'pichucalco'
-  picker = createPicker({ dialog: $('picker'), wide, places, store, onpick: choose, onmap: () => passage.show(true, { all: true }) })
+  const here = id => known(id) && (!lost || saved.at(id))
+  const before = here(wanted) ? wanted : recent.find(here) ?? (lost ? saved.trips().find(known) : undefined), id = before ?? 'pichucalco'
+  picker = createPicker({ dialog: $('picker'), wide, store, onpick: choose, onstart: from, onmap: () => passage.show(true, { all: true }) })
   const forecast = readRain()
-  const whereTo = async () => { await Promise.race([forecast, new Promise(done => setTimeout(done, 350))]); picker.open({ board, rain, at: chosen, current: before || store.read('recent', []).length ? trip.id : null }) }
+  const whereTo = async () => { await Promise.race([forecast, new Promise(done => setTimeout(done, 350))]); picker.open({ board, rain, places, starts, start, at: chosen, current: before || store.read('recent', []).length ? trip.id : null }) }
   $('where').addEventListener('click', whereTo)
   const mapped = location.hash.endsWith('/mapa')
   await choose(id, { quick: true, unasked: !before })
@@ -575,8 +593,8 @@ function enter() {
     scene.show.rise = clamp(ms / 900, 0, 1); scene.show.road = inOut(clamp((ms - 420) / 900, 0, 1)); scene.show.rain = smooth(800, 1400, ms); scene.show.car = smooth(380, 620, ms)
   })
 }
-addEventListener('hashchange', () => { const id = location.hash.slice(1).split('/')[0]; if (trip && id !== trip.id && places.some(p => p.id === id)) choose(id) })
-start().catch(error => {
+addEventListener('hashchange', () => { const id = location.hash.slice(1).split('/')[0]; if (trip && id !== trip.id && known(id)) choose(id) })
+begin().catch(error => {
   console.error(error)
   document.body.classList.remove('loading')
   $('say').replaceChildren(el('h2', {}, 'No pudimos leer los avisos'), el('p', {}, 'Revisa tu conexión y vuelve a intentar. Mientras tanto, consulta a Protección Civil.'))

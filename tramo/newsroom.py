@@ -141,7 +141,7 @@ class Newsroom:
         lines = ["Así saldría:", "", f"{STATUSES.get(form['status'], 'Falta el estado')}: {where}", "", form["text"], "",
                  f"Lo dice: {SOURCES[form['source']][0]}, {spoken_time(form['published_at'])}", form["url"] or "Falta el enlace"]
         if form["section"]:
-            hit = self.trips.crossing(s for s, *_ in self.trips.cover(*spot(form)))
+            hit = self.trips.crossing(self.trips.both_sides(self.trips.cover(*spot(form))))
             names = [self.bot.name(t) for t in hit]
             lines.append(f"Afecta {len(hit)} viajes: {', '.join(names[:4])}{' y más' if len(hit) > 4 else ''}." if hit else "No afecta el camino habitual a ningún destino.")
         if form["event"]:
