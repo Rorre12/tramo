@@ -1,7 +1,7 @@
 """The news that may repeat an official notice: which outlets are read, and how.
 
 Civil Protection announces its closures on Facebook, that a program may not read. The media of Chiapas copy them
-within the hour and most offer a feed for programs. Only feeds that their robots.txt allows are read, a few times
+sometimes hours later, and most offer a feed for programs. Only feeds that their robots.txt allows are read, a few times
 per hour. Of an article Tramo keeps what it says about a road, its title and its link, and not its text.
 
 `python -m tramo.press` reads them now and prints what it understands.
