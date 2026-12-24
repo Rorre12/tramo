@@ -177,7 +177,7 @@ class PastedPosts(unittest.TestCase):
 
     def test_the_closure_of_8_december(self):
         found = read_post("Cierre total a la circulación en el km 86+400, tramo Pichucalco-Ixtacomitán, a la altura de "
-                          f"Quinta Amparito. {FACEBOOK}", TRIPS)
+                          f"Quinta Amparito. {FACEBOOK}", TRIPS, NOW)
         self.assertEqual({k: found[k] for k in ("section", "km_from", "status", "url")},
                          {"section": ROAD, "km_from": 86.4, "status": "closed", "url": FACEBOOK})
         self.assertNotIn("https", found["text"])
@@ -186,17 +186,17 @@ class PastedPosts(unittest.TestCase):
         for text, status in (("Se reabre la circulación tras el cierre total en la carretera federal 195, km 87", "open"),
                              ("Paso provisional en un solo carril en la federal 195, km 87", "one_lane"),
                              ("Extreme precauciones por neblina en la federal 195 km 150", "caution")):
-            found = read_post(text, TRIPS)
+            found = read_post(text, TRIPS, NOW)
             self.assertEqual((found["status"], found["section"]), (status, ROAD))
 
     def test_a_stretch(self):
-        found = read_post("Cierre en la carretera 195 del km 86+400 al 87+200", TRIPS)
+        found = read_post("Cierre en la carretera 195 del km 86+400 al 87+200", TRIPS, NOW)
         self.assertEqual((found["km_from"], found["km_to"]), (86.4, 87.2))
 
     def test_what_is_not_there_is_not_invented(self):
-        self.assertEqual(set(read_post("Feliz Navidad a todas las familias", TRIPS)), {"text"})
-        self.assertNotIn("section", read_post("Derrumbe en la federal 195, km 900", TRIPS))
-        self.assertNotIn("km_from", read_post("Derrumbe entre Pichucalco e Ixtacomitán", TRIPS))
+        self.assertEqual(set(read_post("Feliz Navidad a todas las familias", TRIPS, NOW)), {"text"})
+        self.assertNotIn("section", read_post("Derrumbe en la federal 195, km 900", TRIPS, NOW))
+        self.assertNotIn("km_from", read_post("Derrumbe en la federal 195", TRIPS, NOW))
 
     def test_only_the_editor_can_use_it(self):
         web = TestClient(create_app(Store(":memory:"), "secret", background=False, trips=TRIPS))

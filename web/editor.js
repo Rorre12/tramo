@@ -73,7 +73,7 @@ function lists() {
     return el('article', { class: 'card' }, el('h3', { class: `state ${e.state}` }, icon(e.state), STATE[e.state]),
       el('p', {}, e.where),
       el('p', { class: 'small' }, e.trips.length ? `Afecta a: ${e.trips.map(t => names[t]).join(', ')}.` : 'No afecta el camino habitual a ningún destino.'),
-      el('p', { class: 'small' }, `${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
+      el('p', { class: 'small' }, `${e.auto ? 'Se publicó solo' : 'Lo publicó un editor'}, ${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
       el('div', { class: 'actions' },
         el('button', { type: 'button', class: 'quiet', onclick: () => { fill({ ...e, url: '', text: '', status: '', published_at: board.now, source: e.source_id, km_to: e.km_to }); form.url.focus() } }, 'Actualizar'),
         withdrawButton(e)))
@@ -84,10 +84,13 @@ function lists() {
     el('div', { class: 'actions' },
       el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api('/reports/hide', { ids: r.ids }), 'Ocultado del mapa.') }, 'Ocultar'))))
     : [el('p', {}, 'Nadie ha reportado en las últimas 6 horas.')])
+  $('alone').checked = info.alone
+  $('editors').replaceChildren(...info.editors.map(e => el('li', {}, el('span', {}, el('b', {}, e.name), el('small', {}, `Publica desde su Telegram, ${when(e.since, board.now)}`)),
+    el('button', { type: 'button', class: 'quiet', onclick: () => act(() => api(`/editors/${e.chat}/remove`, {}), `${e.name} ya no puede publicar.`) }, 'Quitar'))))
   const reading = (name, good, text) => el('li', { class: good ? 'open' : 'caution' }, icon(good ? 'open' : 'caution'), el('span', {}, el('b', {}, name), el('small', {}, text)))
   $('sources').replaceChildren(...Object.values(info.health).map(s => reading(s.name, !s.error && !s.late, [
     s.read_at ? `Leído ${ago(s.read_at, board.now)}.` : s.error ? 'No se ha podido leer.' : 'Todavía no se lee.', s.error,
-    s.readings ? `En 24 horas: ${s.readings === 1 ? 'una lectura' : `${s.readings} lecturas`}, ${s.failed ? `${s.failed} sin respuesta` : 'todas bien'}.` : null].filter(Boolean).join(' '))),
+    s.detail, s.readings ? `En 24 horas: ${s.readings === 1 ? 'una lectura' : `${s.readings} lecturas`}, ${s.failed ? `${s.failed} sin respuesta` : 'todas bien'}.` : null].filter(Boolean).join(' '))),
   reading('Bot de Telegram', board.telegram && !info.bot_error, info.bot_error ? `No conecta: ${info.bot_error}` : board.telegram ? `Conectado como @${board.telegram}.` : 'Apagado.'))
 }
 
@@ -116,7 +119,7 @@ async function load() {
   }
   $('login').hidden = true; $('work').hidden = $('tools').hidden = false
   $('replay').hidden = $('advance').hidden = !board.replay
-  $('check').hidden = $('watch').hidden = board.replay
+  $('check').hidden = $('watch').hidden = $('room').hidden = board.replay
   const kept = { status: form.status.value, source: form.source.value, event: form.event.value }
   form.source.replaceChildren(...Object.entries(info.sources).map(([id, name]) => option(id, name)))
   $('roads').replaceChildren(...info.roads.map(r => el('option', { value: r.name })))
@@ -155,6 +158,16 @@ form.addEventListener('submit', async event => {
   if (published) { fill(); setTimeout(load, 2500) }
   $('publish').disabled = false
 })
+/** The link works once and for some minutes, so it is made only when somebody asks for it. */
+$('invite').addEventListener('click', async () => {
+  try {
+    const { url } = await api('/editor/invite', {})
+    $('invited').replaceChildren(el('a', { class: 'button', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir en Telegram'), $('invite'))
+    $('invite').textContent = 'Hacer otro enlace'
+    say('Ábrelo en el teléfono que va a publicar y presiona Iniciar. Sirve una vez y dura 15 minutos.')
+  } catch (error) { say(error.message) }
+})
+$('alone').addEventListener('change', () => act(() => api('/editor/alone', { on: $('alone').checked }), r => r.alone ? 'Lo que digan varias fuentes se publica solo.' : 'Todo espera a que lo revises.'))
 /** What an authority posted, pasted as it is. It fills what it understands and says what is missing. */
 $('read').addEventListener('click', async () => {
   const text = $('post').value.trim()

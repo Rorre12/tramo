@@ -22,7 +22,9 @@ from tramo import civil, feeds
 from tramo import replay as replay_day
 from tramo.bot import Bot
 from tramo.config import ROOT, Clock, address, setting
-from tramo.notices import SOURCES, STATUSES, Rejected, board, check, closed, public, worst_of
+from tramo.desk import Desk
+from tramo.newsroom import Newsroom
+from tramo.notices import SOURCES, STATUSES, Rejected, board, closed, public, worst_of
 from tramo.posts import read_post
 from tramo.readers import Readers
 from tramo.ready import Files, Ready
@@ -93,6 +95,10 @@ class Post(BaseModel):
     text: str = Field(min_length=1, max_length=6000)
 
 
+class Alone(BaseModel):
+    on: bool
+
+
 class Hidden(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=500)
 
@@ -109,6 +115,9 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     bot.clock = clock
     sky = sky or Sky()
     readers = readers or Readers(store, trips, clock)
+    desk = Desk(store, trips, clock, bot)
+    bot.newsroom, readers.news = Newsroom(bot, desk), desk.gather
+    readers.ask = lambda draft: bot.newsroom.tell("ask", draft)
     sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready()
     if replay:
         store.clear_notices()
@@ -316,33 +325,47 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def editor_data():
         return {"drafts": store.open_drafts(), "deliveries": store.delivery_counts(),
                 "sources": {key: name for key, (name, _) in SOURCES.items()}, "statuses": STATUSES,
-                "roads": trips.roads_for_notices(), "bot_error": bot.error, "health": readers.health()}
+                "roads": trips.roads_for_notices(), "bot_error": bot.error, "health": readers.health(), "alone": desk.alone,
+                "editors": [{"chat": e["chat"], "name": e["name"], "since": e["since"]} for e in store.editors()]}
+
+    @app.post("/api/editor/invite", dependencies=[Depends(editor)])
+    def invite():
+        """A link that lets one Telegram chat publish. It works once and for some minutes."""
+        if not bot.username:
+            raise HTTPException(409, "El bot de Telegram está apagado.")
+        word, until = bot.newsroom.invite()
+        return {"url": f"https://t.me/{bot.username}?start=editor_{word}", "until": until}
+
+    @app.post("/api/editors/{chat}/remove", dependencies=[Depends(editor)])
+    def remove_editor(chat: int):
+        store.drop_editor(chat)
+        return {"ok": True}
+
+    @app.post("/api/editor/alone", dependencies=[Depends(editor)])
+    def publish_alone(form: Alone):
+        """Whether what several sources say is published without asking."""
+        desk.alone = form.on
+        return {"alone": desk.alone}
 
     @app.post("/api/editor/read", dependencies=[Depends(editor)])
     def read(form: Post):
         """What a pasted post says, to fill in the form. It publishes nothing."""
-        return read_post(form.text, trips)
+        return read_post(form.text, trips, clock.now())
 
     @app.post("/api/notices", dependencies=[Depends(editor)])
     def publish(form: NoticeIn, tasks: BackgroundTasks):
-        if form.event is not None and form.event not in (h[0]["event"] for h in store.events()):
-            raise HTTPException(422, "El aviso que quieres actualizar ya no existe.")
         try:
-            notice = check(form.model_dump(), trips, clock.now())
+            saved = desk.publish(form.model_dump())
         except Rejected as error:
             raise HTTPException(422, str(error)) from None
-        saved = store.add_notice(notice, form.event)
-        if form.draft is not None:
-            store.close_draft(form.draft)
         tasks.add_task(bot.deliver, saved)
         return public(saved, trips, clock.now())
 
     @app.post("/api/notices/{notice}/withdraw", dependencies=[Depends(editor)])
     def withdraw(notice: int, tasks: BackgroundTasks):
-        found = store.notice(notice)
-        if not found or found["withdrawn"]:
+        found = desk.withdraw(notice)
+        if not found:
             raise HTTPException(404, "Ese aviso ya no está publicado.")
-        store.withdraw(notice, clock.now())
         tasks.add_task(bot.deliver_correction, found)
         return {"ok": True}
 
@@ -385,7 +408,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """The link that people pass on. The chat reads its title and its picture, and who opens it goes to the trip.
         It never says how the road is: chats keep the card of a link for days."""
         name, here = html.escape(trips.by_id[trip]["name"]), html.escape(served_at(request))
-        title, text = f"De Tuxtla a {name}: míralo antes de salir", "Los avisos oficiales, la lluvia a la hora en que pasas y los otros caminos."
+        title, text = f"De Tuxtla a {name}: míralo antes de salir", "Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos."
         return HTMLResponse(f"""<!doctype html>
 <html lang="es-MX"><head><meta charset="utf-8"><title>{title}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">

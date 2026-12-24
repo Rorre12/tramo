@@ -1,9 +1,11 @@
 """The rules of a notice: who can be quoted, when it expires, what a trip shows."""
 import logging
+from collections import Counter
 from urllib.parse import urlsplit
 
 from tramo import reports
 from tramo.config import spoken_time
+from tramo.press import OUTLETS
 from tramo.reach import NAMED
 from tramo.trips import UnknownPlace
 
@@ -19,7 +21,10 @@ SOURCES = {
     "capufe": ("CAPUFE", ("gob.mx", *SOCIAL)),
     "sict": ("SICT", ("gob.mx", *SOCIAL)),
     "smn": ("Servicio Meteorológico Nacional", ("smn.conagua.gob.mx", *SOCIAL)),
+    # Without a post of the authority: who published it is in the `voices` of the notice.
+    "press": ("Medios que citan a la autoridad", tuple(dict.fromkeys(urlsplit(o.url).hostname.removeprefix("www.") for o in OUTLETS.values()))),
 }
+CITED = {"pc": "Protección Civil", "gn": "la Guardia Nacional", "capufe": "CAPUFE", "sict": "la SICT", "ssp": "la policía estatal"}
 # From worst to best. "open" ends an event.
 STATUSES = {"closed": "Cierre total", "one_lane": "Paso en un carril",
             "caution": "Precaución", "open": "Reabierta"}
@@ -59,7 +64,7 @@ def check(draft, trips, now):
     except UnknownPlace as error:
         raise Rejected(str(error)) from None
     return {**{k: draft[k] for k in ("section", "km_from", "km_to", "status", "source", "published_at")},
-            "text": draft["text"].strip(), "url": draft["url"].strip(),
+            "text": draft["text"].strip(), "url": draft["url"].strip(), "voices": draft.get("voices") or [], "auto": bool(draft.get("auto")),
             "expires_at": expires_at, "confirmed_at": now}
 
 
@@ -67,11 +72,26 @@ def spot(notice):
     return notice["section"], notice["km_from"], notice["km_to"]
 
 
+def quoting(voices, who):
+    """'El Orbe y N+, que citan a Protección Civil'. With more than three, how many they are."""
+    names = list(dict.fromkeys(v["name"] for v in voices))
+    cited = Counter(authority for v in voices for authority in v["who"] if authority in CITED).most_common(1)
+    many = len(names) > 1
+    who = (names[0] if not many else f"{', '.join(names[:-1])} y {names[-1]}") if who else f"{len(names)} medios" if many else names[0]
+    return who + (f", que cita{'n' if many else ''} a {CITED[cited[0][0]]}" if cited else "")
+
+
+def says(notice):
+    """Who says it: an authority or the media that quote it, without more words than fit in a line."""
+    return quoting(notice["voices"], False) if notice["source"] == "press" and notice["voices"] else SOURCES[notice["source"]][0]
+
+
 def public(notice, trips, now):
     """A notice as the web page and the API show it."""
     keep = ("id", "event", "section", "km_from", "km_to", "status", "text", "url",
             "published_at", "expires_at", "confirmed_at")
-    return {**{k: notice[k] for k in keep}, "source": SOURCES[notice["source"]][0],
+    return {**{k: notice[k] for k in keep}, "source": says(notice), "auto": notice["auto"],
+            "voices": [{"name": v["name"], "url": v["url"]} for v in notice["voices"]],
             "source_id": notice["source"], "status_text": STATUSES[notice["status"]],
             "where": trips.where(*spot(notice)), "expired": notice["expires_at"] <= now}
 
@@ -158,8 +178,10 @@ def message(notice, trips, mine, replay=False, events=()):
     lines += [f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
               f"{'Tu viaje' if len(names) == 1 else 'Tus viajes'}: Tuxtla a {', '.join(names)}", "",
               notice["text"], "",
-              f"Lo dice: {SOURCES[notice['source']][0]}, {spoken_time(notice['published_at'])}",
-              notice["url"]]
+              f"Lo dice: {says(notice)}, {spoken_time(notice['published_at'])}",
+              *(dict.fromkeys(v["url"] for v in notice["voices"]) or [notice["url"]])]
+    if notice["auto"]:
+        lines.append("Tramo lo publicó solo, porque varias fuentes dicen lo mismo.")
     if notice["status"] != "open":
         lines.append(f"Vale hasta: {spoken_time(notice['expires_at'])}")
     if notice["status"] == "closed":

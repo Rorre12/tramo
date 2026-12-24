@@ -1,0 +1,32 @@
+{
+ "weights": {
+  "prior": -2.4,
+  "spot_same": 5.4,
+  "spot_metres": 2352.897,
+  "spot_far": -5.4,
+  "stretch": 6.64,
+  "stretch_far": -5.582,
+  "area_same": 3.0,
+  "area_far": -4.402,
+  "site_shared": 0.899,
+  "site_other": -6.65,
+  "cause_same": 3.975,
+  "cause_related": 0.838,
+  "cause_other": -2.514,
+  "status_same": 2.0,
+  "status_other": -1.4,
+  "hours": -0.048,
+  "day_other": -5.634,
+  "same": 0.9,
+  "maybe": 0.696
+ },
+ "exam": {
+  "good": 306,
+  "wrong": 0,
+  "missed": 16,
+  "asked": 152,
+  "joined_well": 1536,
+  "joined": 1635,
+  "to_join": 1638
+ }
+}

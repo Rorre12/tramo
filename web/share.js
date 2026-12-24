@@ -73,7 +73,7 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
     write(`${event.expired ? 'Venció' : 'Vale hasta'} ${dot(when(event.expires_at, board.now))}`, SIDE, Math.max(y + 54, 900), 56, 700)
   } else {
     y = write('Míralo antes de salir', SIDE, y, 62, 700, '#ffd584')
-    write('Los avisos oficiales, la lluvia a la hora en que pasas y los otros caminos.', SIDE, y + 14, 42, 500, '#fff', { most: 3, gap: 1.3 })
+    write('Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos.', SIDE, y + 14, 42, 500, '#fff', { most: 3, gap: 1.3 })
   }
   // The code, on white so that any camera reads it
   pen.fillStyle = '#fff'; pen.fillRect(0, foot, W, H - foot)

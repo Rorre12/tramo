@@ -1,0 +1,565 @@
+"""What a text says about the roads: where, what happened, who says it and when.
+
+A piece of news, a bulletin or a pasted post becomes a list of claims, one for each place. A claim holds facts and
+not the words of whoever wrote it. What the text does not say is left out: here nothing is guessed.
+"""
+import heapq
+import math
+import re
+from collections import Counter, defaultdict
+from datetime import date, timedelta
+from functools import lru_cache
+
+from tramo.civil import NOT_A_TOWN, ORIGIN, flat
+from tramo.config import local
+from tramo.kilometre import find_kms, metres_between
+from tramo.trips import UnknownPlace, fold
+
+LINK = re.compile(r"https?://[^\s<>\"']+")
+SENTENCE = re.compile(r"(?<=[.!?…;])\s+(?=[\"“«¿¡(#]*(?:[A-ZÁÉÍÓÚÑ]|\d{1,2}:\d\d))|\s*\n+\s*|\s*[•●▪►🔴🟠🟡🟢⚠✅🚧🚨📍➡]\ufe0f?\s*")
+
+# The patterns read a text in lower case and without accents, but with its commas.
+WAY = r"(?:circulacion|transito|trafico|paso|carretera|autopista|tramo|camino|via|vialidad|libramiento|puente)"
+OPEN = re.compile(
+    rf"\breabr(?:e|en|io|ieron)\b|\breabiert[oa]|\breapertura\b|\bya hay paso\b|\blevanta(?:n|ron) (?:el|los) bloqueo|"
+    rf"\bopera con normalidad|\bcirculacion (?:normal|libre)\b|\bpaso (?:libre|liberado|abierto)\b|\blibera(?:n|ron) (?:la|el) |"
+    rf"\brestablecimiento de (?:la )?circulacion|\brestablec(?:e|en|io|ieron|iendo)(?:se)?\b[^.;]{{0,30}}\b{WAY}\b|"
+    rf"\b(?:se|fue|quedo|queda|ha sido)\b(?: \w+)?,? (?:reanud|normaliz|liber|restablec)(?:a|o|ada|ado|ida|ido|e|io)\b[^.;]{{0,40}}\b{WAY}\b|"
+    rf"\b{WAY}\b[^.;]{{0,90}}\b(?:fue|quedo|queda|ha sido) (?:liberad|restablecid|reabiert|abiert|reanudad|normalizad)[oa]")
+ONE_LANE = re.compile(
+    r"\bun(?: solo)? carril\b|\bpaso (?:provisional|alternado|intermitente|parcial|controlado)|\b(?:circulacion|transito) (?:alternad[oa]|intermitente|parcial)|"
+    r"\bde (?:manera|forma) (?:intermitente|alternada|parcial)|\breduccion de (?:un )?carril|\bmedia calzada|\bcierre parcial|\bparcialmente\b|\bobstruccion parcial")
+CLOSED = re.compile(
+    rf"\bcierres? (?:total|de (?:la |una )?(?:circulacion|carretera|autopista|via\w*|camino)|a la circulacion|carreter|vial|preventiv|en )|\bcierran\b|\bcierra\b|\bcerraron\b|"
+    rf"\bcierre\b|\bcerro\b|\bcerrad[oa]s?\b|\b(?:sin|no hay|nulo) paso\b|\bincomunicad[oa]s?\b|"
+    rf"\b{WAY}\b[^.;]{{0,60}}\b(?:suspendid|interrumpid|bloquead|obstruid|impedid)[oa]s?\b|"
+    rf"\b(?:suspend|interrump|bloque|obstru|impid|imposibilit)(?:e|en|io|ieron|ido|ida|a|an|o|aron|ada|ado|eo|eos|ye|yo|yen|yeron|ia|ian|iendo|ando)\b[^.;]{{0,60}}\b{WAY}\b|"
+    rf"\bbloqueos? (?:carreter|en |sobre )|\bsuspension (?:\w+ )?(?:de |del )(?:la )?{WAY}\b")
+STATUS = ("one_lane", ONE_LANE), ("open", OPEN), ("closed", CLOSED)
+CAUSES = {
+    "slide": r"derrumb|desliza|deslizo|deslave|desgaj|caida de (?:rocas|piedras|material|un arbol)|\brocas\b|\btalud|remocion de",
+    "sink": r"hundimi|hundi[oe]|socav|colaps|\bgrieta|agriet|\bcedio|\bcedieron|fractura",
+    "flood": r"inund|encharc|anega|desbord|crecida",
+    "crash": r"choque|chocar|accidente|volca|volco|colision|percance|siniestr|salida del camino|atropell",
+    "spill": r"derrame|\bpipa\b|incendi|autotanque",
+    "protest": r"\bbloqueos\b|\b(?:un|el|del|este) bloqueo\b|\bbloqueo carretero|bloquean|bloquearon|manifesta|manifiest|protest|planton|normalistas|\bcnte\b|magisteri",
+    "works": r"\bobras?\b|mantenimiento|rehabilitacion",
+}
+CAUSES = {cause: re.compile(words) for cause, words in CAUSES.items()}
+HAZARD = re.compile("|".join(CAUSES[c].pattern for c in ("slide", "sink", "flood")) + r"|\bextrem\w+ (?:\w+ )?precauci|neblina|\bbaches?\b")
+ROADISH = re.compile(rf"\b(?:{WAY[3:-1]}|carreter\w+|caminos|tramos|puentes|vados?|vias|vialidades|bulevar|boulevard|calzada|carril\w*|federal \d+|km|kilometros?)\b")
+
+# What has not happened, may happen or happened long ago
+MAYBE = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|en caso de|posibles?|probab\w+|riesgos? de|eventual\w*|programad[oa]s?|preve[n]?|prevista?s?|anunci\w+|"
+                   r"convoc\w+|amena[zc]\w+|habra|simulacros?|cero|reducci\w+ (?:de|en)|si hay|cuando)\W+(?:[\w+]+\W+){0,6}$")
+TIGHT = re.compile(r"\b(?:evitar|respetar|atender|sin(?! embargo)|ni|exige\w*|exigir|amenazan?)\W+(?:\w+\W+){0,2}$")
+NOT_YET = re.compile(r"\b(?:mientras|hasta|cuando|para|a fin de|aun no|todavia no|no|sin que|una vez|esperan?|buscan?|podr\w+|permit\w+)\W+(?:\w+\W+){0,4}$")
+NOT_THIS = re.compile(r"\b(?:les|le|nos|al)\W+$")  # "les bloqueó el paso", "al cierre de junio"
+DREADED = re.compile(r"\b(?:evit\w+|preven\w+|riesgos?|posibles?|futur[oa]s?|nuevos)\W+(?:\w+\W+){0,4}$")
+LATER = re.compile(r"\W*(?:[\w+]+\W+){0,12}?a partir de (?:las|este|el|manana)")
+FEARED = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|podran?|en caso de|posibles?|probab\w+|riesgo|se recomienda|recomendaci\w+|pronostic\w+|preve[n]?|prevenir|evitar|vigila\w*|susceptib\w+|simulacro\w*)\b")
+LONG_AGO = re.compile(r"\bhace (?:\w+ ){1,3}(?:anos?|meses|semanas)|durante (?:los|las) ultim|en los ultimos|cada (?:ano|temporada)|en temporada de|aniversario|desde hace|en su momento|tras varias|durante ese mismo|\bhan? (?:sido )?(?:registrad|enfrentad)o")
+STILL = re.compile(r"\b(?:continu\w+|permanec\w+|sigue[n]?|mantien\w+|aun|todavia)\b")
+OTHERS = re.compile(r"^\W*(?:tambien|ademas|asimismo|en tanto|por otra parte|otr[oa]|mientras tanto|de igual (?:forma|manera))\b|\botr[oa] (?:hundimiento|derrumbe|desl\w+|cierre|bloqueo|socavon|tramo|punto)")
+
+WHO = {
+    "pc": r"proteccion civil|\bpc (?:chiapas|estatal|municipal)",
+    "gn": r"guardia nacional|\bgn[ _]?carreteras",
+    "capufe": r"\bcapufe\b|caminos y puentes federales",
+    "sict": r"\bsict\b|infraestructura, comunicaciones y transportes",
+    "ssp": r"secretaria de seguridad del pueblo|\bssp\b|guardia estatal|subsecretaria vial|policia estatal",
+}
+WHO = {who: re.compile(words) for who, words in WHO.items()}
+MONTHS = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split()
+DAY = re.compile(rf"\b(\d{{1,2}})(?:o|º)? de ({'|'.join(MONTHS)})(?: (?:de|del) (\d{{4}}))?")
+YEAR = re.compile(r"\b(?:de|en|del|desde) ((?:19|20)\d\d)\b")
+WEEKDAY = re.compile(r"\b(?:el|este|pasado) (?:pasado )?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")
+WEEKDAYS = "lunes martes miercoles jueves viernes sabado domingo".split()
+
+# Names. Here the text keeps its capitals: "Reforma" is a town and "reforma" is not.
+WORD = r"(?:20 de [Nn]oviembre|[A-Z][\w'’]+)"
+NAME = rf"{WORD}(?: (?:(?:de|del|la|las|el|los) ){{0,2}}{WORD})*"
+DASHED = re.compile(rf"({NAME}(?:\s*-\s*{NAME})+)")
+BETWEEN = re.compile(rf"\b(?:entre|une|conecta|comunica)\b(?: con)?(?: a)?(?: los?| las?)?(?: municipios?| cabeceras?| ciudad(?:es)?)?(?: de)? ({NAME}) (?:y|e|con)(?: el municipio de)? ({NAME})")
+FROM_TO = re.compile(rf"\b(?:de|desde) ({NAME}) (?:a|hacia|hasta) ({NAME})")
+SITE = re.compile(rf"\b(?:altura|cerca|proximidades|inmediaciones|frente|crucero|entronque|caseta(?: de cobro)?|comunidad|rancheria|ribera|ejido|poblado|localidad|colonia|puente|arroyo|vado|rancho|finca)"
+                  rf"(?: (?:de|del|a|la|el|los|las|al|en|comunidad|rancheria|ribera|ejido|poblado|colonia|capilla|puente|arroyo|caseta|crucero))* ({NAME}|[A-Z]\w+)")
+LABEL = re.compile(r"^(?:La|El|Los|Las|En|Carretera|Autopista|Tramo|Federal|Estatal|Libramiento|Via|Cierran?|Cierre|Total|Bloqueo|Reabren?|Liberan|Hay|Circulacion|Sobre|Punto|Dos|Tres|Por|Con|De|Del|A|Al)\s+(?=[A-Z])")
+HALF = re.compile(r",? (?:y|e|mientras que|en tanto que|asi como|ademas de) |; ")
+JOINS = {"de", "del", "la", "las", "el", "los", "y", "e", "en", "a", "al", "por", "con", "sobre", "entre", "km"}
+NUMBER = re.compile(r"\b(?:federal|estatal|carretera|mex(?:ico)?|fed|ruta)\b\D{0,12}?(\d{2,3})\b(?!\s*(?:\+|km|kilometro|metros|viviendas|personas))")
+RANGE = re.compile(r"\bk(?:ilometros?|ms?)\b\.?\s*(\d{1,4}(?:\s*\+\s*\d{3})?)\s*(?:al?|-|y)\s*(?:el\s+)?(?:k(?:ilometro|m)\.?\s*)?(\d{1,4}(?:\s*\+\s*\d{3})?)(?![\d:])")
+COMMON = {"capilla", "caseta", "cobro", "colonia", "comunidad", "ejido", "rancho", "rancheria", "ribera", "seccion", "primera", "segunda", "tercera",
+          "barrio", "puente", "arroyo", "universidad", "zona", "norte", "sur", "poblado", "chiapas", "carretera", "tramo", "autopista", "federal"}
+
+SNAP_M = 3000      # a town further than this from the road is not where it happened
+EITHER = 1.3       # another way that takes less than this many times the usual one can also be what the text means
+STRETCH_M = 45000  # between two towns further apart than this, a notice says nothing useful
+WALK_MIN = 100     # how far the way between two towns is looked for
+STALE = 3          # days: what a text says of an older day is a memory
+
+
+def lower(text):
+    return re.sub(r"[‐-―−]", "-", flat(text)).lower()
+
+
+def capitals(text):
+    """Without accents and with its capitals. A headline in capital letters gets the ones it would have."""
+    text = re.sub(r"[‐-―−]|(?<=\w)\?(?=[A-Z])", "-", flat(text))
+    letters = [c for c in text if c.isalpha()]
+    if letters and sum(c.isupper() for c in letters) > .7 * len(letters):
+        text = re.sub(r"[A-Za-z]+", lambda w: w[0].lower() if w[0].lower() in JOINS else w[0].capitalize(), text)
+    return text
+
+
+def sentences(text):
+    text = re.sub(r"#(?=\w)", "", LINK.sub(" ", text)).replace("\xa0", " ")
+    return [s for s in (" ".join(part.split()) for part in SENTENCE.split(text)) if len(s) > 3]
+
+
+class Map:
+    """Finds on the network of roads what a text names."""
+
+    def __init__(self, trips):
+        self.trips, self.spots = trips, defaultdict(list)  # {name: [(section, metre, people, is a seat, municipality), ...]}
+        self.next = defaultdict(list)  # in both directions: the network only has one lane of the wide roads
+        for section in trips.sections.values():
+            for a, b in (section["ends"], section["ends"][::-1]):
+                self.next[a].append((b, section["cost"], section["id"]))
+            for town in section["towns"]:
+                self.spots[fold(town["name"])].append((section["id"], town["m"], town["people"], town["seat"], town["id"][:5]))
+        self.seats, self.codes = {}, {}
+        for place in reversed(trips.all):
+            for name in filter(None, map(fold, (place["name"], *place["also"].split(",")))):
+                self.seats[name], self.codes[name] = place["id"], place["town"][:5]
+        for name in ("tuxtla gutierrez", "tuxtla"):
+            self.codes[name] = ORIGIN
+        self.main = {place["town"][:5]: fold(place["name"]) for place in reversed(trips.all)} | {ORIGIN: "tuxtla"}
+        self.road_of = {section: key for key, sections in trips.highways.items() for section in sections}
+        self.roads = {}  # {road: {town or end: km}}
+        for key, sections in trips.highways.items():
+            found, spans = {}, [trips.roads[s].span for s in sections]
+            for s in sections:
+                for town in trips.sections[s]["towns"]:
+                    km = trips.roads[s].km_at(town["m"])
+                    found.setdefault(town["seat"] and self.main.get(town["id"][:5]) or fold(town["name"]), km)
+            ends = [fold(re.sub(r"\(.*?\)|E\.C\.|T\.C\.|Ent\.", "", e)) for e in trips.highway_names[key].split(",", 1)[-1].split(" - ")]
+            ends[0] = re.sub(r"^(?:autopista|carretera) ", "", ends[0])
+            for name, km in ((ends[0], min(a for a, _ in spans)), (ends[-1], max(b for _, b in spans))):
+                name = self.main.get(self.codes.get(name) or self.codes.get(name.split(" de ")[0]), name)
+                if name:
+                    found.setdefault(name, km)
+            self.roads[key] = found
+        self.towns = {}  # {municipality: {name: [places in the census]}}: many ranches have the same name
+        reach = trips.reach
+        for i, (name, key) in enumerate(zip(reach.names, reach.ids)):
+            self.towns.setdefault("07" + key[:3], {}).setdefault(fold(name), []).append(i)
+        words = Counter(word for name in reach.names for word in set(fold(name).split()))
+        self.rare = {word: math.log(len(reach.names) / n) for word, n in words.items()}
+        self.known = set(self.codes) | set(self.spots) | {name for road in self.roads.values() for name in road}
+
+    def weight(self, word):
+        """How much it means that two texts share a word: "Amparito" a lot, "Guadalupe" little."""
+        return self.rare.get(word, 9.5)
+
+    def named(self, name):
+        """The name as the map has it, or None."""
+        name = fold(name)
+        for form in (name, name.split(" de ")[0]):
+            if form in self.known:
+                return self.main.get(self.codes.get(form), form)
+        return None
+
+    def touches(self, name, near=None):
+        """Every point where a town touches the network: [(section, metre), ...]. A city does it many times. Of
+        several towns with one name, the largest or, if they say `near`, the closest."""
+        found = self.spots.get(name) or self.spots.get("tuxtla gutierrez" if name == "tuxtla" else name) or []
+        if not found and name in self.seats:  # its streets are the end of its trip
+            step = self.trips.by_id[self.seats[name]]["routes"][0][-1]
+            section = step.lstrip("-")
+            return [(section, 0 if step[0] == "-" else self.trips.sections[section]["metres"])]
+        if not found:
+            return []
+        code = self.codes.get(name)
+        if not any(f[4] == code for f in found):
+            code = (min(found, key=lambda f: metres_between(self.point(f[:2]), self.point(near))) if near else max(found, key=lambda f: f[2]))[4]
+        return [f[:2] for f in found if f[4] == code]
+
+    def point(self, spot):
+        return self.trips.roads[spot[0]].point_at(spot[1])
+
+    @lru_cache(maxsize=1000)
+    def between(self, a, b, toll=None):
+        """The ways from a town to another: the usual one and, if there is one almost as short, the other. It is () if
+        they are far apart. `toll` says if the text talks of a toll road, or of a free one."""
+        time, best = self._walk(a, b, toll)
+        if not best or toll and not any(self.trips.sections[s]["toll"] for s, *_ in best):
+            return ()
+        if toll:
+            return (best,)
+        if toll is None and any(self.trips.sections[s]["toll"] for s, *_ in best) and (free := self._walk(a, b, False)[1]):
+            return best, free
+        main = {s for s, *_ in best if not self.trips.sections[s]["minor"]} or {s for s, *_ in best}
+        again, other = self._walk(a, b, toll, frozenset(main))
+        return (best, other) if other and again < time * EITHER + 3 else (best,)
+
+    def _walk(self, a, b, toll, banned=frozenset()):
+        """(minutes, pieces of road) of the shortest way without some sections, or (0, ())."""
+        sections = self.trips.sections
+        starts = self.touches(a)
+        ends = self.touches(b, starts[0]) if starts else []
+        starts = self.touches(a, ends[0]) if ends else []
+
+        def usable(section):
+            return section not in banned and not (toll is False and sections[section]["toll"])
+
+        def pace(section):
+            return sections[section]["minutes"] / sections[section]["metres"]
+
+        best, queue = (WALK_MIN, ()), []
+        for section, metre in starts:
+            road = sections[section]
+            if metre < 200:
+                queue.append((0, road["ends"][0], ()))
+            if road["metres"] - metre < 200:
+                queue.append((0, road["ends"][1], ()))
+            if usable(section):
+                queue += [(metre * pace(section), road["ends"][0], ((section, 0, metre),)),
+                          ((road["metres"] - metre) * pace(section), road["ends"][1], ((section, metre, road["metres"]),))]
+                for other, end in ends:
+                    if other == section and end != metre:
+                        best = min(best, (abs(end - metre) * pace(section), ((section, *sorted((metre, end))),)), key=lambda x: x[0])
+        arrivals = defaultdict(list)
+        for section, metre in ends:
+            road = sections[section]
+            for node, piece in ((road["ends"][0], (section, 0, metre)), (road["ends"][1], (section, metre, road["metres"]))):
+                if usable(section) or piece[2] - piece[1] < 200:
+                    arrivals[node].append(((piece[2] - piece[1]) * pace(section), piece))
+        heapq.heapify(queue)
+        seen = set()
+        while queue and queue[0][0] < best[0]:
+            time, node, path = heapq.heappop(queue)
+            if node in seen:
+                continue
+            seen.add(node)
+            for more, piece in arrivals.get(node, ()):
+                best = min(best, (time + more, (*path, piece)), key=lambda x: x[0])
+            for other, cost, section in self.next[node]:
+                if other not in seen and usable(section):
+                    heapq.heappush(queue, (time + cost, other, (*path, (section, 0, sections[section]["metres"]))))
+        return (best[0], tuple(p for p in best[1] if p[2] > p[1])) if best[1] else (0, ())
+
+    def on_road(self, road, low, high):
+        try:
+            return tuple((s, a, b) for s, a, b, _ in self.trips.cover(road, low, high))
+        except UnknownPlace:
+            return ()
+
+    def snap(self, site, codes, pieces):
+        """A town of the census as a point of the road that the text names or, without one, of the closest road. It is
+        None if two places with that name are next to the road: the text does not say which one."""
+        found = []
+        for i in {i for code in codes for name in (site, *(a + site for a in ("la ", "el ", "las ", "los "))) for i in self.towns.get(code, {}).get(name, ())}:
+            lon, lat = self.trips.reach.points[i]
+            best = (SNAP_M, None)
+            if not pieces and (point := self.trips.nearest(lon, lat)):
+                best = min(best, (self.trips.roads[point[0]].nearest(lon, lat)[1], point), key=lambda b: b[0])
+            for section, start, end in pieces:
+                metre, away = self.trips.roads[section].nearest(lon, lat)
+                if start - 500 <= metre <= end + 500:
+                    best = min(best, (away, (section, min(max(metre, start), end))), key=lambda b: b[0])
+            if best[1]:
+                found.append(best)
+        found.sort(key=lambda b: b[0])
+        if any(metres_between(self.point(spot), self.point(found[0][1])) > SNAP_M for _, spot in found[1:]):
+            return None
+        return found[0][1] if found else None
+
+
+@lru_cache(maxsize=1)
+def map_of(trips):
+    return Map(trips)
+
+
+def length(pieces):
+    return sum(b - a for _, a, b in pieces)
+
+
+def _names(text, world):
+    """What a sentence names: (pairs of towns, other places, single towns, words of the places that the map does not have)."""
+    text, pairs, sites, towns, taken = capitals(text), [], [], [], []
+
+    def clean(name):
+        """'Carretera Pichucalco' is Pichucalco, but 'La Trinitaria' is not Trinitaria."""
+        while not world.named(name) and (shorter := LABEL.sub("", name)) != name:
+            name = shorter
+        return name
+
+    def take(names):
+        names = [clean(n.strip()) for n in names]
+        known = [world.named(n) for n in names]
+        if len(names) >= 2 and known[0] and known[-1] and known[0] != known[-1]:
+            pairs.append((known[0], known[-1]))
+        elif any(ROADISH.search(b) for b in (text[max(0, at.start() - 30):at.start()].lower(),)) or any(known):
+            sites.extend(fold(n) for n, k in zip(names, known) if not k)
+        towns.extend(k for k in known if k)
+
+    for at in DASHED.finditer(text):
+        take(re.split(r"\s*-\s*", at[1]))
+        taken.append(at.span())
+    for pattern in (BETWEEN, FROM_TO):
+        for at in pattern.finditer(text):
+            if world.named(at[1]) and world.named(at[2]):
+                take(at.groups())
+                taken.append(at.span())
+    for at in SITE.finditer(text):
+        name = clean(at[1])
+        if not any(a <= at.start(1) < b for a, b in taken):
+            towns.append(world.named(name)) if fold(name) in world.codes else sites.append(fold(name))
+    for at in re.finditer(NAME, text):
+        if not any(a <= at.start() < b for a, b in taken) and not NOT_A_TOWN.search(text[:at.start()]):
+            name = clean(at[0])
+            if fold(name) in world.codes:
+                towns.append(world.named(name))
+    return pairs, [s for s in dict.fromkeys(sites) if s not in world.codes and s.count(" ") < 5], list(dict.fromkeys(towns))
+
+
+def _kms(text):
+    text = lower(text)
+    until = RANGE.search(text)
+    kms = find_kms(text)
+    if until:
+        kms += [km for part in until.groups() for km in find_kms("km " + part)]
+    kms = sorted(set(kms))
+    return kms if until or len(kms) < 2 else kms[:1] if kms[-1] - kms[0] > 5 else kms
+
+
+def _road(numbers, pairs, towns, kms, toll, world):
+    """The road with posts that a text talks about: by its number, by the towns on it and by its kilometres."""
+    best, points, tie = None, 0, False
+    for key, on in world.roads.items():
+        name = world.trips.highway_names[key]
+        number = re.search(r"\d{2,3}", name.split(",")[0])
+        if numbers and number and number[0] not in numbers or toll is False and name.startswith("Autopista"):
+            continue
+        both = sum(a in on and b in on for a, b in pairs)
+        score = 3 * bool(numbers and number) + 3 * min(both, 1) + min(sum(t in on for t in towns), 2) * .5
+        if score and toll is not None and name.startswith("Autopista") == toll:
+            score += 1
+        if score < 3 and not (kms and score >= 1.5 and toll):
+            continue
+        if kms:
+            if not world.on_road(key, kms[0], kms[-1]):
+                continue
+            score += 2
+        if score > points:
+            best, points, tie = key, score, False
+        elif score == points:
+            tie = True
+    return None if tie else best
+
+
+def locate(found, world):
+    """Put a claim on the network, as exactly as its words allow: a kilometre, a town on the road or a stretch."""
+    kms, pairs, towns = found["kms"], [tuple(p) for p in found["pairs"]], found["towns"]
+    codes = list(dict.fromkeys(world.codes[t] for t in (*towns, *(n for p in pairs for n in p)) if t in world.codes and t != "tuxtla"))
+    road, pieces, how = _road(found["numbers"], pairs, towns, kms, found["toll"], world), (), ""
+    if road and found["toll"] is None and not kms and world.trips.highway_names[road].startswith("Autopista"):
+        road = None  # its two ends have a free road too, and the text does not say that it is the one with a toll
+    stretches, either = [], []
+    for a, b in pairs:
+        on = world.roads.get(road, {})
+        way = world.on_road(road, *sorted((on[a], on[b]))) if a in on and b in on else ()
+        if not way and not (road and found["toll"]):
+            ways = world.between(a, b, found["toll"])
+            way = ways[0] if len(ways) == 1 else ()
+            either.append(sum(ways, ())) if len(ways) == 2 else None
+        way = tuple(p for p in way if p[2] > p[1])
+        if way:
+            stretches.append(way)
+    stretch = min(stretches, key=length, default=())
+    if not stretch and either:  # two roads go between those towns, and the text does not say which one
+        pieces, how = min(either, key=length), "either"
+    if kms and not road and stretch:  # the road with posts that goes between those towns
+        ways = {world.road_of.get(s) for s, *_ in stretch}
+        road = next((r for r in ways if r and near(world.on_road(r, kms[0], kms[-1]), stretch, world, 1000)), None)
+    if road and kms:
+        pieces, how = world.on_road(road, kms[0], kms[-1]), "km"
+        far = stretch and length(stretch) <= STRETCH_M and not near(pieces, stretch, world, 8000)
+        if not far and stretch and length(stretch) <= STRETCH_M:  # or it is not next to the place that it names
+            spots = [spot for site in found["sites"] if (spot := world.snap(site, codes, stretch))]
+            far = spots and not any(near(pieces, ((*spot, spot[1]),), world, 5000) for spot in spots)
+        if far:  # the kilometre is not between the towns that the text says: one of the two is wrong
+            pieces, how = stretch, "doubt"
+    else:
+        if stretch:
+            pieces, how = stretch, "stretch" if length(stretch) <= STRETCH_M else "road"
+        for site in found["sites"]:
+            spot = world.snap(site, codes, pieces if how in ("stretch", "either") else ())
+            if spot:
+                pieces, how = ((spot[0], spot[1], spot[1]),), "site"
+                break
+    if not how and codes:
+        how = "town"
+    return {**found, "road": road, "pieces": [list(p) for p in pieces], "how": how, "codes": codes}
+
+
+def near(a, b, world, metres):
+    return bool(a) and apart(a, b, world.trips) <= metres
+
+
+def samples(pieces, trips, step=1500):
+    return [trips.roads[s].point_at(start + (end - start) * i / n) for s, start, end in pieces
+            for n in [max(1, math.ceil((end - start) / step))] for i in range(n + 1)]
+
+
+def apart(a, b, trips):
+    """Metres between two places of the network, 0 if they share some road."""
+    if any(s == t and max(x, u) <= min(y, v) for s, x, y in a for t, u, v in b):
+        return 0
+    return min((metres_between(p, q) for p in samples(a, trips) for q in samples(b, trips)), default=math.inf)
+
+
+def _status(text):
+    """(state of the road that a sentence declares, whether it says that it is still so)."""
+    for status, pattern in STATUS:
+        for at in pattern.finditer(text):
+            before = re.split(r"[;:]", text[:at.start()])[-1]
+            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or LATER.match(text[at.end():]):
+                continue
+            return status, bool(STILL.search(text))
+    return None, False
+
+
+def _day(text, today):
+    """The day that a sentence is about, or None if it does not say it. False: another year or long ago."""
+    if LONG_AGO.search(text) or any(int(y) != today.year for y in YEAR.findall(text)):
+        return False
+    for day, month, year in DAY.findall(text):
+        try:
+            said = date(int(year or today.year), MONTHS.index(month) + 1, int(day))
+        except ValueError:
+            continue
+        if not year and said > today + timedelta(days=180):  # in January, "28 de diciembre" is of last year
+            said = said.replace(year=said.year - 1)
+        return said
+    if re.search(r"\bayer\b", text):
+        return today - timedelta(days=1)
+    if at := WEEKDAY.search(text):
+        return today - timedelta(days=(today.weekday() - WEEKDAYS.index(at[1])) % 7)
+    return None
+
+
+def _facts(sentence, today, world):
+    """What one sentence says, still without a place on the map. None if it is not about a road now."""
+    text = lower(sentence)
+    day = _day(text, today)
+    if day is False or day and not -1 <= (today - day).days <= STALE:
+        return None
+    status, still = _status(text)
+    causes = [cause for cause, words in CAUSES.items() if any(not DREADED.search(text[:at.start()]) for at in words.finditer(text))]
+    if not status and HAZARD.search(text) and not FEARED.search(text):
+        status = "caution"
+    pairs, sites, towns = _names(sentence, world)
+    numbers = NUMBER.findall(text)
+    toll = True if re.search(r"\bautopista|\bcuota\b", text) else False if re.search(r"\bfederal|\blibre\b", text) else None
+    return {"status": status, "still": still, "causes": causes, "numbers": numbers, "kms": _kms(sentence), "pairs": [list(p) for p in pairs],
+            "sites": sites, "towns": towns, "toll": toll, "day": day.isoformat() if day else None,
+            "who": [who for who, words in WHO.items() if words.search(text)], "road_words": bool(ROADISH.search(text)),
+            "another": bool(OTHERS.search(text)), "text": sentence}
+
+
+def _halves(sentence, today, world):
+    """The facts of a sentence, or of each half if it tells two: 'a slide closes one road and a sinkhole, another'."""
+    joined = [at.span() for at in BETWEEN.finditer(capitals(sentence))]
+    for at in HALF.finditer(sentence):
+        if any(a < at.start() < b for a, b in joined):  # "entre Tecpatán y Mezcalapa" is one place
+            continue
+        parts = [_facts(part, today, world) for part in (sentence[:at.start()], sentence[at.end():])]
+        if all(p and (p["status"] or p["causes"]) and p["road_words"] and (_placed(p) or p["towns"]) for p in parts):
+            towns = [{*p["towns"], *(n for pair in p["pairs"] for n in pair)} for p in parts]
+            if all(towns) and not towns[0] & towns[1]:
+                return parts[:1] + _halves(sentence[at.end():], today, world)
+    return [_facts(sentence, today, world)]
+
+
+def words_of(sites):
+    return {w for s in sites for w in s.split() if len(w) > 3 and w not in COMMON}
+
+
+def _placed(facts):
+    return bool(facts["kms"] or facts["pairs"] or facts["sites"])
+
+
+def _same_spot(a, b, world):
+    """Whether two sentences of one text talk about the same place."""
+    if a["kms"] and b["kms"]:
+        return a["kms"][0] - 1 <= b["kms"][-1] and b["kms"][0] - 1 <= a["kms"][-1]
+    sites = words_of(a["sites"]), words_of(b["sites"])
+    if all(sites):
+        return bool(sites[0] & sites[1])
+    pairs = [{frozenset(p) for p in x["pairs"]} for x in (a, b)]
+    if all(pairs):
+        if pairs[0] & pairs[1]:
+            return not b["another"] and not ((a["kms"] or sites[0]) and (b["kms"] or sites[1]))
+        return False
+    if b["another"]:
+        return False
+    if any(pairs) and any(sites) and not (pairs[0] and sites[0] or pairs[1] and sites[1]):
+        return False  # one says a stretch and the other a town: nothing tells that they are the same
+    towns = [set(x["towns"]) | {town for pair in x["pairs"] for on in world.roads.values() if pair[0] in on and pair[1] in on for town in on}
+             for x in (a, b)]
+    return not all(towns) or bool(towns[0] & towns[1])
+
+
+def _join(claim, facts):
+    if facts["status"]:
+        now, new = claim["status"], facts["status"]
+        if now in (None, "caution") or facts["still"] and new != "caution" or new in ("open", "one_lane") and not claim["still"]:
+            claim["status"], claim["still"] = new, facts["still"]
+    for key in ("causes", "numbers", "kms", "pairs", "sites", "towns", "who"):
+        claim[key] = claim[key] + [x for x in facts[key] if x not in claim[key]]
+    claim["kms"].sort()
+    claim["toll"] = facts["toll"] if claim["toll"] is None else claim["toll"]
+    claim["day"] = claim["day"] or facts["day"]
+    claim["text"] += " " + facts["text"]
+
+
+def read(title, body, at, trips):
+    """The claims of a text published at `at`: [{status, causes, kms, pieces, how, who, day, text...}, ...]."""
+    world, today = map_of(trips), local(at).date()
+    claims, last, quiet = [], None, 0
+    for facts in (f for s in [title or ""] + sentences(body) for f in _halves(s, today, world)):
+        if not facts:
+            last = None
+            continue
+        if _placed(facts) and (facts["road_words"] or facts["pairs"]):
+            twin = next((c for c in reversed(claims) if _same_spot(c, facts, world)), None)
+            if twin:
+                _join(twin, facts)
+                last = twin
+            elif facts["status"] or facts["causes"]:
+                last = facts
+                claims.append(last)
+            else:
+                last = None
+            quiet = 0
+        elif last and quiet < 2 and facts["status"] and facts["road_words"] and not facts["another"] and (
+                not facts["towns"] or set(facts["towns"]) & {*last["towns"], *(n for p in last["pairs"] for n in p)}):
+            _join(last, facts)
+            quiet += 1
+        elif facts["status"] and facts["road_words"] and facts["towns"]:
+            last, quiet = facts, 0
+            claims.append(last)
+        else:
+            quiet += 1
+    everyone = [who for who, words in WHO.items() if words.search(lower(f"{title}. {body}"))]
+    found = []
+    for claim in claims:
+        if not claim["status"]:
+            continue
+        claim = locate(claim, world)
+        if claim["how"]:
+            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text")} |
+                         {"who": claim["who"] or everyone})
+    return found

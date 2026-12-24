@@ -98,7 +98,7 @@ def brief(trips, trip, leave_at, now, events, outlook):
         lines.append(f"Otro camino que evita ese punto, según INEGI: {spoken_way(way)}. Llegas como {arrive} No sabemos cómo está hoy."
                      if way["kind"] == "detour" else "No conocemos otro camino que evite ese punto.")
     elif not mine:
-        lines.append("Sin avisos oficiales de ese camino. Eso no quiere decir que esté abierto.")
+        lines.append("Sin avisos de ese camino. Eso no quiere decir que esté abierto.")
     lines += [quoted(b) for b in civil.said(outlook.get("bulletins", []), trips, [way], now)]
     sources = outlook["sources"]
     if sources and sources["bulletins"]["late"]:

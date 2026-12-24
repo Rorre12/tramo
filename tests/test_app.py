@@ -705,7 +705,7 @@ class Reading(unittest.TestCase):
         readers.check("bulletins")
         readers.check("bulletins")
         found, = store.open_drafts()
-        self.assertEqual(found["suggestion"], {"km_from": 86.4})
+        self.assertEqual({k: found["suggestion"][k] for k in ("section", "km_from", "km_to")}, {"section": ROAD, "km_from": 86.4, "km_to": None})
         self.assertEqual(store.events(), [])
         store.close_draft(found["id"])
         readers.check("bulletins")
@@ -990,7 +990,7 @@ class WholeJourney(unittest.TestCase):
         with TestClient(create_app(store, "", readers=readers, use_telegram=False, trips=TRIPS)) as web:
             well = web.get("/api/health")
             self.assertEqual((well.status_code, well.json()["parts"]), (200, {"database": True, "readers": True}))
-            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "stations", "fronts", "rivers"})
+            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "stations", "fronts", "rivers", "press"})
             readers.stop()
             for thread in threading.enumerate():
                 if thread.name == "readers":

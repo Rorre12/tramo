@@ -10,7 +10,7 @@ from tramo.trips import both
 
 log = logging.getLogger("tramo.bot")
 HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas desde Tuxtla (por ejemplo: Palenque) y te digo qué "
-         "avisos oficiales hay de esa carretera. Si sigues el viaje, te aviso cuando haya uno nuevo. "
+         "avisos hay de esa carretera y quién lo dice. Si sigues el viaje, te aviso cuando haya uno nuevo. "
          "También puedo escribirte antes de salir.\n\n"
          "Solo guardo el número de este chat, tus viajes, tus salidas, tus reportes y qué avisos te mandé. Con /baja lo borro todo.")
 HELP = ("Escríbeme a dónde vas, por ejemplo: Palenque.\n\n/estado: cómo están tus viajes\n"
@@ -52,6 +52,7 @@ class Bot:
         self.regions = sorted({p["region"] for p in trips.all})
         self._stop, self._tries = threading.Event(), {}
         self.username = self.error = None
+        self.newsroom = None  # who can publish from here; the server gives it
         self.outlook = lambda: {"hours": {}, "front": None, "sources": None}  # the server gives the real one
 
     def name(self, trip):
@@ -114,7 +115,7 @@ class Bot:
         text = self.state(mine | {d["trip"] for d in soon})
         for d in soon:
             text += (f"\n\nSales a {self.name(d['trip'])} {leaving.when(d['leave_at'], now)} " +
-                     ("Ya te escribí; si sale un aviso oficial antes de que llegues, te lo mando." if d["written"] else
+                     ("Ya te escribí; si sale un aviso antes de que llegues, te lo mando." if d["written"] else
                       f"Te escribo {leaving.when(d['write_at'], now)}"))
         buttons = [(self.name(t), "see:" + t) for t in self.trips.by_id if t in mine]
         gone = [(f"Ya no voy a {self.name(d['trip'])}", f"no:{d['trip']}:{leaving.stamp(d['leave_at'])}") for d in soon]
@@ -153,7 +154,7 @@ class Bot:
             return changed + text, keys
         self._tell_now(chat, trip)
         return (f"Listo. Te escribo {leaving.when(options[choice], now)} Te diré qué avisos y qué lluvia hay en tu camino a {name}.\n\n"
-                f"Sales {leaving.when(leave_at, now)} Si sale un aviso oficial antes de que llegues, te lo mando en ese momento.\n\n"
+                f"Sales {leaving.when(leave_at, now)} Si sale un aviso antes de que llegues, te lo mando en ese momento.\n\n"
                 + changed + leaving.NOT_A_GOOD_SIGN,
                 rows([("Cómo está ahora", "see:" + trip), other, ("Ya no voy", f"no:{trip}:{at}")]))
 
@@ -169,7 +170,7 @@ class Bot:
         lines += leaving.brief(self.trips, trip, departure["leave_at"], now,
                                board(self.store, self.trips, now)["events"], self.outlook())
         lines += ["", f"Míralo en el mapa: {address()}/#{trip}"] if address() else []
-        lines += ["", "Si sale un aviso oficial antes de que llegues, te lo mando. Antes de salir, confirma con Protección Civil."]
+        lines += ["", "Si sale un aviso antes de que llegues, te lo mando. Antes de salir, confirma con Protección Civil."]
         return "\n".join(lines), rows([("Contar cómo está el camino", "rep:" + trip),
                                        ("Ya no voy", f"no:{trip}:{leaving.stamp(departure['leave_at'])}")])
 
@@ -178,14 +179,19 @@ class Bot:
     def handle(self, update):
         if "callback_query" in update:
             return self._pressed(update["callback_query"])
-        text = update.get("message", {}).get("text", "").strip()
+        message = update.get("message", {})
+        if message and self.newsroom and self.newsroom.hears(message):
+            return
+        text = message.get("text", "").strip()
         if not text:
             return
-        chat = update["message"]["chat"]["id"]
+        chat = message["chat"]["id"]
         command, _, rest = text.partition(" ")
         command = command.split("@")[0].lower()
         trip, _, at = rest.partition("_")
-        if command == "/start" and trip in self.trips.by_id:  # they come from a button of the page, with a trip or a departure
+        if command == "/start" and rest.startswith("editor_") and self.newsroom:
+            self.newsroom.join(message["chat"], rest.removeprefix("editor_"))
+        elif command == "/start" and trip in self.trips.by_id:  # they come from a button of the page, with a trip or a departure
             self._say(chat, *(self.departure(chat, trip, at) if at else self.card(chat, trip)))
         elif command == "/start":
             self._say(chat, HELLO, self.areas())
@@ -230,7 +236,9 @@ class Bot:
                 chat, screen = query["message"]["chat"]["id"], query["message"]["message_id"]
                 kind, *rest = query.get("data", "").split(":")
                 known = bool(rest) and rest[0] in self.trips.by_id
-                if kind == "trip" and known:
+                if kind in ("ed", "dr", "wd") and self.newsroom:
+                    answer = self.newsroom.pressed(chat, screen, kind, rest)
+                elif kind == "trip" and known:
                     answer = self._follow(chat, screen, rest[0])
                 elif kind == "see" and known:
                     self._show(chat, screen, *self.card(chat, rest[0]))
@@ -290,12 +298,12 @@ class Bot:
                                      f"{reports.KINDS[kind].lower()}, cerca de {stops[int(stop)]['name']}.")
         return ""
 
-    def _say(self, chat, text, keyboard=None):
+    def _say(self, chat, text, keyboard=None, quiet=False):
         *first, last = telegram.parts(text)
         for part in first:
             self.api.send(chat, part, link_preview_options={"is_disabled": True})
-        self.api.send(chat, last, link_preview_options={"is_disabled": True},
-                      **({"reply_markup": keyboard} if keyboard else {}))
+        self.api.send(chat, last, link_preview_options={"is_disabled": True}, **({"reply_markup": keyboard} if keyboard else {}),
+                      **({"disable_notification": True} if quiet else {}))
 
     def _show(self, chat, screen, text, keyboard=None):
         if len(telegram.parts(text)) > 1:  # it does not fit in the message that was there

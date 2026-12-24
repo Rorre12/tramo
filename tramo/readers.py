@@ -4,8 +4,10 @@ import threading
 import time
 from datetime import datetime
 
-from tramo import civil, reports, sources
+from tramo import civil, claims, reports, sources
 from tramo.config import CHIAPAS
+from tramo.press import OUTLETS, Press, marks
+from tramo.same import place_of
 
 log = logging.getLogger("tramo.readers")
 MINUTE, HOUR, DAY = 60, 3600, 86400
@@ -13,10 +15,12 @@ SOURCES = {"forecast": ("Pronóstico por hora del SMN", 3 * HOUR),  # first, bec
            "bulletins": ("Comunicados de Protección Civil", 15 * MINUTE),
            "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE),
            "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR),
-           "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE)}  # the last one, because they are many
+           "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE),
+           "press": ("Noticias de carreteras", 10 * MINUTE)}  # the last ones, because they are many
 RETRY = 5 * MINUTE     # after a failure; twice as long after each one in a row
 STILL_GOOD = DAY       # how old what was kept can be: the forecast covers more than four days
 LOG_LASTS = 30 * DAY
+ARTICLES_LAST = 10 * DAY
 LATEST = 5  # bulletins looked at each time
 NERVES = HOUR          # with less than this without a reading, nobody has to worry
 SILENT, LOOK_AGAIN = DAY, 6 * HOUR  # a station that has not spoken for a day is only asked now and then
@@ -26,6 +30,9 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
+        self.press = Press(trips, fetch, *(() if fetch is sources.fetch else (lambda seconds: None,)))  # an invented page needs no rest
+        self.news = lambda: None  # what to do after reading what somebody says about a road
+        self.ask = lambda draft: None  # and with a bulletin that tells how a road is
         self.edition, self.hours, self.front, self.flows = 0, {}, None, []
         self.bulletins, self.stations, self._listed = [], [], (None, [])
         self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in SOURCES.items()}
@@ -75,21 +82,41 @@ class Readers:
             if item["id"] not in known:
                 bulletin = sources.parse_bulletin(self.fetch(item["url"]).decode("utf-8"))
                 known[item["id"]] = {**item, "date": bulletin["date"], "roads": bulletin["roads"]}
-                self._draft(item, bulletin)
+                self._understand(item, bulletin)
             latest.append(known[item["id"]])
         if latest != self.bulletins:
             self.bulletins, self.edition = latest, self.edition + 1
         self.store.keep("bulletins", self.clock.now(), self.bulletins)
 
-    def _draft(self, item, bulletin):
-        """What talks about roads also waits for the editor, once."""
+    def _understand(self, item, bulletin):
+        """What talks about roads is one more voice, the official one, and also waits for the editor, once."""
         key = "pc:" + item["id"]
-        if bulletin["road_sentences"] and not self.store.has_draft(key):
-            # The page gives a date but no time: midday, and the editor corrects it.
-            day = datetime.fromisoformat(bulletin["date"] + "T12:00:00").replace(tzinfo=CHIAPAS)
-            self.store.add_draft(key, "pc", item["url"], bulletin["title"],
-                                 "\n".join(bulletin["road_sentences"]), day.timestamp(),
-                                 {"km_from": bulletin["kms"][0]} if len(bulletin["kms"]) == 1 else {})
+        if not bulletin["road_sentences"] or self.store.has_draft(key):
+            return
+        # The page gives a date but no time: midday, and the editor corrects it.
+        day = datetime.fromisoformat(bulletin["date"] + "T12:00:00").replace(tzinfo=CHIAPAS).timestamp()
+        said = claims.read(bulletin["title"], bulletin["text"], day, self.trips)
+        suggestion = {"km_from": bulletin["kms"][0]} if len(bulletin["kms"]) == 1 else {}
+        if len(said) == 1:
+            place, _ = place_of([{**said[0], "official": True}], claims.map_of(self.trips))
+            suggestion = {**suggestion, **(place or {}), "status": said[0]["status"]}
+        draft = self.store.add_draft(key, "pc", item["url"], bulletin["title"], "\n".join(bulletin["road_sentences"]), day, suggestion)
+        if said:
+            self.store.add_article({"key": item["url"], "outlet": "pc", "title": bulletin["title"], "at": min(day, self.clock.now()), "marks": marks(bulletin["text"], 3),
+                                    "claims": [{**{k: v for k, v in c.items() if k != "text"}, "marks": marks(c["text"])} for c in said]})
+            self.store.settle([(item["url"], number) for number in range(len(said))], draft=draft["id"])
+            if self.clock.now() - day < civil.RECENT * DAY:
+                self.ask(draft)
+
+    def read_press(self):
+        """The new articles of every outlet. Only what they say about a road is kept."""
+        now = self.clock.now()
+        for article in self.press.read_all(now, self.store.has_article):
+            self.store.add_article(article)
+        good = sum(1 for answer in self.press.answers.values() if not answer["error"])
+        self.status["press"]["detail"] = f"Respondieron {good} de {len(OUTLETS)} medios."
+        if good < len(OUTLETS) / 2:
+            raise OSError(f"only {good} outlets answered")
 
     def read_stations(self):
         """The rain gauges, one after the other: it is a small server and nobody is in a hurry."""
@@ -135,8 +162,14 @@ class Readers:
     def check(self, *keys):
         """Read some sources now or, without names, the ones whose time has come."""
         with self._busy:
-            for key in keys or [k for k in SOURCES if self.clock.now() >= self._next[k]]:
+            keys = keys or [k for k in SOURCES if self.clock.now() >= self._next[k]]
+            for key in keys:
                 self._attempt(key)
+            if {"press", "bulletins"} & set(keys):
+                try:
+                    self.news()
+                except Exception:  # a text that nobody could imagine must not stop the readers
+                    log.exception("the news could not be put together")
 
     def state(self):
         """When each source was last read. The page tells which one is late: without it, silence says even less."""
@@ -157,6 +190,7 @@ class Readers:
                 self.check()
                 self.store.drop_reports(self.clock.now() - reports.LIFE)
                 self.store.drop_readings(self.clock.now() - LOG_LASTS)
+                self.store.drop_articles(self.clock.now() - ARTICLES_LAST)
             except Exception:  # whatever happens, the next minute it tries again
                 log.exception("the readers stumbled")
             self._stop.wait(MINUTE)

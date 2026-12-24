@@ -13,7 +13,8 @@ CREATE TABLE IF NOT EXISTS notices (
     id INTEGER PRIMARY KEY, event INTEGER, section TEXT NOT NULL, km_from REAL, km_to REAL,
     status TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     published_at REAL NOT NULL, expires_at REAL NOT NULL, confirmed_at REAL NOT NULL,
-    withdrawn REAL NOT NULL DEFAULT 0);  -- when
+    withdrawn REAL NOT NULL DEFAULT 0,  -- when
+    extra TEXT NOT NULL DEFAULT '{}');  -- the media that say it, and whether it was published by itself
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     title TEXT NOT NULL, text TEXT NOT NULL, published_at REAL NOT NULL,
@@ -30,6 +31,11 @@ CREATE TABLE IF NOT EXISTS reports (
 CREATE TABLE IF NOT EXISTS departures (
     chat INTEGER NOT NULL, trip TEXT NOT NULL, leave_at REAL NOT NULL, until REAL NOT NULL,
     write_at REAL NOT NULL, written INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (chat, trip));
+CREATE TABLE IF NOT EXISTS articles (  -- what the media say about the roads: facts and links, not their texts
+    key TEXT PRIMARY KEY, outlet TEXT NOT NULL, title TEXT NOT NULL, at REAL NOT NULL, claims TEXT NOT NULL, marks TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settled (  -- what was done with each claim of an article
+    article TEXT NOT NULL, number INTEGER NOT NULL, notice INTEGER, draft INTEGER, PRIMARY KEY (article, number));
+CREATE TABLE IF NOT EXISTS editors (chat INTEGER PRIMARY KEY, name TEXT NOT NULL, since REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS kept (name TEXT PRIMARY KEY, read_at REAL NOT NULL, value BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, at REAL NOT NULL, seconds REAL NOT NULL, error TEXT);
@@ -43,11 +49,13 @@ class Store:
         self._lock = threading.RLock()
         with self._lock:
             self._db.executescript(SCHEMA)
+            if "extra" not in {row["name"] for row in self._db.execute("PRAGMA table_info(notices)")}:  # a base from before
+                self._db.execute("ALTER TABLE notices ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'")
 
     def clear_notices(self):
         """Start a replay from zero, keeping the subscriptions."""
         with self._lock, self._db:
-            for table in ("notices", "drafts", "deliveries", "reports", "departures"):
+            for table in ("notices", "drafts", "deliveries", "reports", "departures", "settled"):
                 self._db.execute(f"DELETE FROM {table}")
 
     def close(self):
@@ -64,37 +72,42 @@ class Store:
 
     # Notices
 
+    def _notices(self, sql, *values):
+        """Each one with its `voices`, the media that say it, and `auto`, whether nobody reviewed it."""
+        return [{"voices": [], "auto": False, **json.loads(row.pop("extra")), **row} for row in self._read(sql, *values)]
+
     def add_notice(self, notice, event=None):
         with self._lock, self._db:
             columns = ("section", "km_from", "km_to", "status", "text", "source", "url",
                        "published_at", "expires_at", "confirmed_at")
+            extra = json.dumps({key: notice[key] for key in ("voices", "auto") if notice.get(key)}, ensure_ascii=False)
             new = self._db.execute(
-                f"INSERT INTO notices (event, {', '.join(columns)}) VALUES (?{', ?' * len(columns)})",
-                (event, *(notice[c] for c in columns))).lastrowid
+                f"INSERT INTO notices (event, extra, {', '.join(columns)}) VALUES (?, ?{', ?' * len(columns)})",
+                (event, extra, *(notice[c] for c in columns))).lastrowid
             if event is None:
                 self._db.execute("UPDATE notices SET event = id WHERE id = ?", (new,))
         return self.notice(new)
 
     def notice(self, notice_id):
-        return next(iter(self._read("SELECT * FROM notices WHERE id = ?", notice_id)), None)
+        return next(iter(self._notices("SELECT * FROM notices WHERE id = ?", notice_id)), None)
 
     def withdraw(self, notice_id, now):
         self._write("UPDATE notices SET withdrawn = ? WHERE id = ?", now, notice_id)
 
     def changed_since(self, moment):
         """Every notice published or withdrawn since then, also the withdrawn ones."""
-        return self._read("SELECT * FROM notices WHERE max(confirmed_at, withdrawn) >= ?", moment)
+        return self._notices("SELECT * FROM notices WHERE max(confirmed_at, withdrawn) >= ?", moment)
 
     def before(self, notice):
         """The notices of the same event that this one replaces, the oldest first."""
-        return self._read("SELECT * FROM notices WHERE event = ? AND NOT withdrawn AND (published_at, id) < (?, ?) "
+        return self._notices("SELECT * FROM notices WHERE event = ? AND NOT withdrawn AND (published_at, id) < (?, ?) "
                           "ORDER BY published_at, id", notice["event"], notice["published_at"], notice["id"])
 
     def events(self):
         """Notices of each event, newest first: [[latest, ..., first], ...]."""
         events = {}
-        for row in self._read("SELECT * FROM notices WHERE NOT withdrawn "
-                              "ORDER BY published_at DESC, id DESC"):
+        for row in self._notices("SELECT * FROM notices WHERE NOT withdrawn "
+                                 "ORDER BY published_at DESC, id DESC"):
             events.setdefault(row["event"], []).append(row)
         return list(events.values())
 
@@ -137,6 +150,17 @@ class Store:
         self._write("INSERT OR IGNORE INTO drafts (key, source, url, title, text, published_at, suggestion) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     key, source, url, title, text, published_at, json.dumps(suggestion or {}))
+        return self.draft(key)
+
+    def draft(self, key):
+        """A draft by its key or its number, also if it is closed."""
+        for row in self._read("SELECT * FROM drafts WHERE key = ? OR id = ?", key, key):
+            return {**row, "suggestion": json.loads(row["suggestion"])}
+        return None
+
+    def change_draft(self, draft_id, title, text, published_at, suggestion):
+        self._write("UPDATE drafts SET title = ?, text = ?, published_at = ?, suggestion = ? WHERE id = ?",
+                    title, text, published_at, json.dumps(suggestion), draft_id)
 
     def has_draft(self, key):
         return bool(self._read("SELECT 1 FROM drafts WHERE key = ?", key))
@@ -147,6 +171,45 @@ class Store:
 
     def close_draft(self, draft_id):
         self._write("UPDATE drafts SET open = 0 WHERE id = ?", draft_id)
+
+    # What the media say, and what was done with it
+
+    def add_article(self, article):
+        self._write("INSERT OR IGNORE INTO articles VALUES (?, ?, ?, ?, ?, ?)", article["key"], article["outlet"], article["title"],
+                    article["at"], json.dumps(article["claims"], ensure_ascii=False), json.dumps(article["marks"]))
+
+    def has_article(self, key):
+        return bool(self._read("SELECT 1 FROM articles WHERE key = ?", key))
+
+    def articles(self, since):
+        """The ones that say something about a road."""
+        return [{**row, "claims": json.loads(row["claims"]), "marks": json.loads(row["marks"])}
+                for row in self._read("SELECT * FROM articles WHERE at > ? AND claims != '[]' ORDER BY at", since)]
+
+    def drop_articles(self, before):
+        self._write("DELETE FROM articles WHERE at <= ?", before)
+        self._write("DELETE FROM settled WHERE article NOT IN (SELECT key FROM articles)")
+
+    def settle(self, claims, notice=None, draft=None):
+        """These claims, [(article, number), ...], are already in a notice or wait for the editor in a draft."""
+        with self._lock, self._db:
+            self._db.executemany("INSERT INTO settled VALUES (?, ?, ?, ?) ON CONFLICT (article, number) DO UPDATE SET "
+                                 "notice = coalesce(excluded.notice, notice), draft = coalesce(excluded.draft, draft)",
+                                 [(*claim, notice, draft) for claim in claims])
+
+    def settled(self):
+        return {(row["article"], row["number"]): row for row in self._read("SELECT * FROM settled")}
+
+    # Who can publish from Telegram
+
+    def add_editor(self, chat, name, now):
+        self._write("INSERT OR REPLACE INTO editors VALUES (?, ?, ?)", chat, name, now)
+
+    def editors(self):
+        return self._read("SELECT * FROM editors ORDER BY since")
+
+    def drop_editor(self, chat):
+        self._write("DELETE FROM editors WHERE chat = ?", chat)
 
     # Reports of travellers
 
@@ -205,7 +268,7 @@ class Store:
     def forget(self, chat):
         """Delete everything known about a person."""
         with self._lock, self._db:
-            for table in ("subscriptions", "deliveries", "told", "reports", "departures"):
+            for table in ("subscriptions", "deliveries", "told", "reports", "departures", "editors"):
                 self._db.execute(f"DELETE FROM {table} WHERE chat = ?", (chat,))
 
     # Departures: who asked for a message before leaving, one for each trip. They are deleted when it ends.

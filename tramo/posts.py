@@ -1,11 +1,13 @@
-"""Read an official post that the editor pastes: where, what happened and its link.
+"""Read an official post that the editor pastes or forwards: where, what happened and its link.
 
 Civil Protection announces the urgent closures on Facebook, which has no feed that a program can read. So
 a person brings the post and this fills in the form. Nothing is published until that person confirms it.
 """
 import re
 
+from tramo import claims
 from tramo.kilometre import find_kms
+from tramo.same import place_of
 from tramo.trips import UnknownPlace, fold
 
 LINK = re.compile(r"https://[^\s<>\"']+")
@@ -39,8 +41,29 @@ def _road(text, kms, trips):
     return best
 
 
-def read_post(text, trips):
-    """What a post says, for the form of the editor. What is not in it is left out."""
+def read_posts(text, trips, now):
+    """What a post says of each place, for the form of the editor: many tell several closures."""
+    link, words = LINK.search(text), " ".join(LINK.sub(" ", text).split())
+    url, found, world = {"url": link[0].rstrip(".,;)")} if link else {}, [], claims.map_of(trips)
+    said = claims.read("", LINK.sub(" ", text), now, trips)
+    for claim in said:
+        place, _ = place_of([{**claim, "official": True}], world)
+        road = {} if place else {"road": trips.highway_names[claim["road"]]} if claim["road"] else {}
+        who = next((w for w in claim["who"] if w != "ssp"), None)
+        if place or road:
+            found.append({**url, "text": (words if len(said) == 1 else " ".join(claim["text"].split()))[:400], "status": claim["status"], **road,
+                          **{k: v for k, v in (place or {}).items() if v is not None}, **({"source": who} if who else {})})
+    return sorted(found, key=lambda f: "section" not in f) or [read_simple(text, trips)]
+
+
+def read_post(text, trips, now):
+    """The first place of a post. `more` says how many others it tells."""
+    first, *others = read_posts(text, trips, now)
+    return first | ({"more": len(others)} if others else {})
+
+
+def read_simple(text, trips):
+    """What can be known of a text that is not written as a piece of news. What is not in it is left out."""
     link, words = LINK.search(text), " ".join(LINK.sub(" ", text).split())
     kms = find_kms(words)[:2]
     until = RANGE.search(words)

@@ -9,11 +9,11 @@ from math import cos, hypot, radians
 from xml.etree.ElementTree import Element, SubElement, indent, tostring
 
 from tramo.config import local, spoken_time
-from tramo.notices import REPLAY_LABEL, SOURCES, STATE_TEXT, STATUSES, UNCONFIRMED_FOR, spot
+from tramo.notices import REPLAY_LABEL, STATE_TEXT, STATUSES, UNCONFIRMED_FOR, says, spot
 
 SENDER = "github.com/Rorre12/tramo"  # unique in the world, and the same wherever it is hosted
 SIGNED = "Tramo (proyecto independiente, no es una autoridad)"
-ABOUT = ("Repite lo que publican las fuentes oficiales, con su enlace. Tramo no es una autoridad. "
+ABOUT = ("Repite lo que publican las autoridades y los medios que las citan, con su enlace. Tramo no es una autoridad. "
          "Que un camino no aparezca aquí no quiere decir que esté abierto.")
 CONFIRM = "Antes de salir, confirma con Protección Civil."
 WRONG = "Tramo retiró este aviso porque tenía un error. Eso no quiere decir que la carretera esté abierta."
@@ -56,7 +56,7 @@ def headline(notice, trips):
 
 def told(notice):
     return WRONG if notice["withdrawn"] else (
-        f"{notice['text']}\n\nLo dice {SOURCES[notice['source']][0]}, {spoken_time(notice['published_at'])}".rstrip(".") + ".")
+        f"{notice['text']}\n\nLo dice {says(notice)}, {spoken_time(notice['published_at'])}".rstrip(".") + ".")
 
 
 def changed_at(notice):
@@ -83,7 +83,7 @@ def cap(notice, earlier, trips, replay=False):
                 ("identifier", f"{name}-retirado" if gone else name), ("sender", SENDER), ("sent", moment(changed_at(notice))),
                 ("status", "Exercise" if replay else "Actual"),
                 ("msgType", "Cancel" if gone else "Update" if earlier else "Alert"),
-                ("source", SOURCES[notice["source"]][0]), ("scope", "Public"),
+                ("source", says(notice)), ("scope", "Public"),
                 ("note", " ".join(t for t in (replay and REPLAY_LABEL, gone and WRONG) if t)),
                 ("references", " ".join(f"{SENDER},tramo-{n['id']},{moment(n['confirmed_at'])}" for n in about)),
                 ("incidents", f"tramo-suceso-{notice['event']}"))
@@ -107,7 +107,7 @@ def atom(notices, trips, base, since, replay=False):
     tag = "tag:github.com,2026:Rorre12/tramo"
     notices = sorted(notices, key=changed_at, reverse=True)[:MOST]
     root = fill(Element("feed", {"xmlns": "http://www.w3.org/2005/Atom", "xml:lang": "es-MX"}),
-                ("id", f"{tag}/avisos"), ("title", "Tramo: avisos oficiales de las carreteras de Chiapas"),
+                ("id", f"{tag}/avisos"), ("title", "Tramo: avisos de las carreteras de Chiapas"),
                 ("subtitle", f"{REPLAY_LABEL} {ABOUT}" if replay else ABOUT),
                 ("updated", moment(changed_at(notices[0]) if notices else since)))
     fill(SubElement(root, "author"), ("name", SIGNED))

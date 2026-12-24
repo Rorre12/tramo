@@ -224,7 +224,7 @@ function phrase() {
     if (!calm.matches) [...box.children].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 80 * i, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }
   const title = box.querySelector('h2'), line = box.querySelector('p')
-  swap(title, worst ? worst.where.replace(/^.*?, km/, 'Km') : told ? `En caminos de ${listOf(told.towns)}` : 'Sin avisos oficiales')
+  swap(title, worst ? worst.where.replace(/^.*?, km/, 'Km') : told ? `En caminos de ${listOf(told.towns)}` : 'Sin avisos')
   swap(line, lost ? `Sin conexión. Esto se leyó ${dot(when(board.read, board.now))} No sabemos qué pasó después.` : worst ? '' : unread().bulletins || (told ? 'No dice cómo está el camino ahora.' : way.kind === 'detour' ? 'No sabemos cómo está hoy este otro camino.' : 'Eso no confirma que esté abierta.'))
   line.classList.toggle('lost', lost); if (lost && !line.querySelector('svg')) line.prepend(icon('offline', 17))
 
@@ -307,7 +307,7 @@ function askFollow() {
   const moment = hours.leaving, later = moment - board.now >= 3600, day = dayWord(moment, board.now).toLowerCase(), start = what => `https://t.me/${board.telegram || 'tramo_chiapas_bot'}?start=${what}`
   ask('Te aviso por Telegram',
     later ? option('bell', 'Antes de salir', `Sales ${/hoy|mañana/.test(day) ? day : 'el ' + day}, ${hour(moment)} Te mando los avisos y la lluvia de tu camino.`, { href: start(`${trip.id}_${stampOf(moment)}`) }) : null,
-    option('closed', 'Solo si hay un cierre', `Cuando una fuente oficial informe algo de ${trip.name}.`, { href: start(trip.id) }),
+    option('closed', 'Solo si hay un cierre', `Cuando haya un aviso del camino a ${trip.name}.`, { href: start(trip.id) }),
     later ? null : el('p', { class: 'soft' }, 'Si eliges una hora más tarde en la barra, también puedo escribirte antes de salir.'))
 }
 /** The trip stays in the phone, with the hour at which it was read. */
@@ -365,10 +365,12 @@ function civil() {
     latest.length ? el('p', { class: 'latest' }, el('b', {}, 'Sus últimos comunicados'), ...latest.map(b => el('span', {}, `${shortDate(b.date)}. `, link(b.url, b.title)))) : null)
 }
 const roughly = x => { const step = x < 20 ? 1 : x < 50 ? 5 : 10; return number(Math.round(x / step) * step) }
+/** Who says it: the authority or, if the media quote it, a link to each one. */
+const sources = e => e.voices?.length ? e.voices.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.name)]) : [link(e.url, e.source)]
 function notice(e) {
   const far = e.reach?.paved.places ? e.reach.paved : e.reach?.any
   return el('section', { class: `notice ${e.state}`, id: 'notice-' + e.event }, el('h2', {}, icon(e.state, 22), STATE[e.state]), el('p', {}, el('b', {}, e.where)), el('p', {}, e.text),
-    el('p', { class: 'until' }, `${e.expired ? 'Venció' : 'Vale hasta'} ${dot(when(e.expires_at, board.now))} `, link(e.url, e.source), `, ${ago(e.published_at, board.now)}.`),
+    el('p', { class: 'until' }, `${e.expired ? 'Venció' : 'Vale hasta'} ${dot(when(e.expires_at, board.now))} `, ...sources(e), `, ${ago(e.published_at, board.now)}.`),
     e.reach ? fold('far-' + e.event, 'people', 'A quién le queda lejos', far.places ? `${far.places === 1 ? 'Una localidad' : `${number(far.places)} localidades`}, ${people(far.people)}` : 'Localidades sin otro camino', ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
       e.expired ? null : el('button', { type: 'button', class: 'see', onclick: () => look(e) }, icon('map', 18), 'Verlos en el mapa'), el('p', { class: 'soft' }, FAR_NOTE)) : null,
     e.history.length ? fold('before-' + e.event, 'clock', 'Antes de esto', e.history.length === 1 ? 'Un aviso anterior' : `${e.history.length} avisos anteriores`, el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: ${n.status_text.toLowerCase()}. `, link(n.url, 'Fuente'))))) : null)
