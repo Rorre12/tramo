@@ -1,0 +1,6 @@
+*
+!requirements.txt
+!data
+!web
+!tramo
+**/__pycache__

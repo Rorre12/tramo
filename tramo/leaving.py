@@ -5,8 +5,10 @@ silence for good news.
 """
 from datetime import datetime, timedelta
 
-from tramo.config import CHIAPAS, local, spoken_day, spoken_hour, spoken_time
+from tramo import civil
+from tramo.config import CHIAPAS, local, spoken_date, spoken_day, spoken_hour, spoken_time
 from tramo.notices import STATE_TEXT, closed, spoken_way, worst_of
+from tramo.trips import both
 from tramo.weather import by_day, departures, most_rain, strength, wet_points
 
 HOUR = 3600
@@ -67,6 +69,19 @@ def warning(front, now, moment=None):
             for m in (front["mentions"] if front else []) if m["warning"] and day in (None, m["day"])]
 
 
+def quoted(bulletin):
+    """'Protección Civil nombra Pichucalco e Ixtacomitán en su comunicado del 8 dic, por daños en caminos: https...'"""
+    names = bulletin["towns"]
+    towns = both(*names) if len(names) == 2 else and_list(names)
+    return f"Protección Civil nombra {towns} en su comunicado del {spoken_date(bulletin['date'])}, por daños en caminos: {bulletin['url']}"
+
+
+def falling(way, stations, trips, now):
+    """What the rain gauges of the way measure now, only if there is rain."""
+    return [f"Ahora mismo la estación de Protección Civil en {s['name']} mide lluvia: {s['hour_mm']:.1f} mm en la última hora."
+            for s in civil.rain_on(way, stations, trips, now) if s["hour_mm"] > 0]
+
+
 def brief(trips, trip, leave_at, now, events, outlook):
     """Everything that is known of a trip for that departure, each thing with who says it."""
     ways, name = trips.options(trip, closed(events)), trips.by_id[trip]["name"]
@@ -84,11 +99,14 @@ def brief(trips, trip, leave_at, now, events, outlook):
                      if way["kind"] == "detour" else "No conocemos otro camino que evite ese punto.")
     elif not mine:
         lines.append("Sin avisos oficiales de ese camino. Eso no quiere decir que esté abierto.")
+    lines += [quoted(b) for b in civil.said(outlook.get("bulletins", []), trips, [way], now)]
     sources = outlook["sources"]
     if sources and sources["bulletins"]["late"]:
         lines.append("No he podido leer a Protección Civil: puede haber un cierre que no conozco.")
     lines.append("")
 
+    if leave_at - now <= 2 * HOUR:
+        lines += falling(way, outlook.get("stations", []), trips, now)
     warned = warning(outlook["front"], now, leave_at)
     lines += warned
     worst = most_rain(way, outlook["hours"], leave_at)

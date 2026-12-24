@@ -4,6 +4,8 @@
 
 *Tramo avisa a estudiantes foráneos de Chiapas, México, si su carretera está abierta y qué fuente oficial lo dice.*
 
+**Use it: [tramo-production.up.railway.app](https://tramo-production.up.railway.app)** · Telegram: [@tramo_chiapas_bot](https://t.me/tramo_chiapas_bot)
+
 Built for Cosmo Hacks 2026 (19 December 2026 to 18 January 2027). Work in progress.
 
 ## Why
@@ -14,19 +16,20 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 
 ## What works today
 
-It runs on your own computer; it is not on the internet yet.
-
 - **123 trips from Tuxtla Gutiérrez**, one to every other municipal seat of Chiapas, with 294 ways to get there. They share one network of roads, so a notice on one stretch reaches exactly the trips that use it. Type "km 86+400" and it lands on the road, using INEGI's kilometre posts. Where posts are missing nearby the place is marked as approximate; outside the known posts there is no point.
 - **The landscape is the information.** The mountains are the real altitude of the road, drawn taller than the distance, with the ridges that stand beside it. The sky is the hour at which you pass each place: if night falls halfway, you see where.
 - **A bar of hours that answers under the finger.** While you slide it, the rain, the light and the arrival change; nothing waits for you to let go.
 - **The same trip on a live map.** The profile of the road bends until it lies on the map. There you can see the rain of the whole state at that hour, the clouds from the satellite, the places that have flooded, the hills that have fallen, the stretches that would leave many people far and every closure.
+- **As much map as you want.** The sheet with the details can be pulled down until only the clock is left, and the landscape or the map grows with it. On a computer a button hides the column. The page remembers it.
+- **What Civil Protection says about your road.** Its bulletins are read every 15 minutes. If a recent one reports damage on roads and names a municipality of your way, the trip says so with the exact sentence, the date and the link, and whoever follows that trip gets it on Telegram once. It is not a closure: a bulletin rarely gives a kilometre, an hour or the state of the road, and the page says that too.
+- **Rain measured now.** Civil Protection has 27 weather stations in Chiapas. The trip shows what the ones along it measured in the last hour and in the last 24, with the age of the reading. One that has been silent for more than 45 minutes is not shown.
 - **Another way.** If a stretch is closed, Tramo already knows which way avoids it, how much longer it takes and whether part of it is a dirt road. It never says that the other way is open: it says that there are no notices.
 - **Who is left far.** When a road is closed, Tramo looks at the 18,587 towns of Chiapas in the 2020 census and says which ones are now 20 minutes or more farther from the nearest town of 10,000 people, where there is a market, a hospital and a bank. It does it twice, by pavement and counting dirt roads, because nobody knows if a dirt road can be used that day. With the closure of 8 December, Ixtacomitán goes from 11 to 34 minutes by pavement, or to 22 by a dirt road. On the map you can touch any road and ask what would happen if it closed there. It is a calculation: only an authority can say that a town is cut off.
 - **The hills that fall, with the rain of the hour you pass.** These roads have 396 landslide zones that the transport ministry recorded in 2011. Tramo says how many of them get moderate or heavy rain in the forecast at the time you go by, and near which towns. Without rain it says that this does not rule out a landslide. It never says "safe".
 - **A message before you leave.** Choose the day and the hour on the page or in the bot, and it writes to you the evening before or an hour before: the notices, the rain and the landslide zones of your way at that hour. It always writes, also when there is nothing to tell or when a source could not be read, because a silence must not look like good news. If a new notice comes out while you are on the road, it reaches you.
 - **A drive along the profile.** The van moves with a physics engine: suspension, weight and a motor that has to climb the real slopes, as they are drawn.
 - **Notices with their source.** Each one has a link to an official post, its time and an expiry. A trip without notices says so, and never says "open". An expired closure becomes "unconfirmed", not "open".
-- **Editor panel** (`/editor`). None of the 15 latest bulletins we read gave a kilometre: urgent closures are announced on social media, which we do not scrape. So a person enters them, and a notice without a link to an official site is rejected. The link proves the site, not the account: checking who posted it is the editor's job.
+- **Editor panel** (`/editor`). In the 60 latest bulletins, only three reported damaged roads with the name of a municipality, and urgent closures are announced on social media, which we do not scrape. So a person pastes the text of the post, the form fills itself with the road, the kilometre, the state and the link, and the person checks it and publishes it. A notice without a link to an official site is rejected. The link proves the site, not the account: checking who posted it is the editor's job.
 - **Readers** of Civil Protection bulletins, the hourly forecast and the cold front notices of the national weather service (SMN). Bulletins about roads wait in the panel; nothing is published by itself. After a restart it goes on from the last thing it read. If a source fails, the page says which one, since when, and that there may be a closure we do not know about.
 - **Rain at the hour you pass.** Leaving at 6:00, Bochil is reached at about 7:20, so that is the forecast that counts there. For each of the next three days it gives the daylight departure with the least rain, or says that they are all the same. Weather never changes the state of a road.
 - **The warnings of the SMN next to the hourly forecast.** The two can disagree: on 23 December 2026 the cold front notice warned of torrential rain in the north of Chiapas for the next day, while the hourly forecast only gave moderate rain. The page and the bot show both, with the link, and on a day with a warning they do not recommend any hour.
@@ -41,7 +44,7 @@ It runs on your own computer; it is not on the internet yet.
 - **Public API**: also `/api/board` (what is on screen now), `/api/closure` (what would change if a road closed) and `/api/health` (for whoever watches the server); documentation at `/docs`.
 - **It holds the day of a closure.** What everybody asks for is written and compressed once. The first visit downloads about 170 KB, the next ones about 20 KB, and the map about 490 KB the first time.
 
-Known gaps: the streets that leave each town have no kilometre posts and several posts are missing in INEGI's data. Travel times use the speeds in INEGI's data, without traffic or stops. The landslide zones are from 2011 and the flood points from 2018: they say where it has happened, not where it will. Keeping a trip needs a secure address (https), and Tramo is not on the internet yet: for now it only works on the same computer or with a cable. The landscape has not been measured yet on a real phone, and travellers have not tried it yet.
+Known gaps: the streets that leave each town have no kilometre posts and several posts are missing in INEGI's data. Travel times use the speeds in INEGI's data, without traffic or stops. The landslide zones are from 2011 and the flood points from 2018: they say where it has happened, not where it will. If nobody pastes the post of a closure, Tramo does not know about it. Many of the 27 weather stations stay silent for days. The landscape has not been measured yet on a real phone, and travellers have not tried it yet.
 
 ## Run it
 
@@ -56,6 +59,10 @@ python -m venv .venv
 Open http://127.0.0.1:8000. `--replay` relives the closure of 8 December 2026: the two official posts wait in the editor's inbox at the time they came out. Without it, Tramo reads today's sources.
 
 Copy `.env.example` to `.env` to set the panel password and, if you want the bot, its token and the public address of the page.
+
+## Put it on the internet
+
+It needs one process that never sleeps and a folder that is kept, because of the Telegram bot, the readings and SQLite. The `Dockerfile` is enough for any host that gives both. Ours is [Railway](https://railway.com): `.railway/railway.ts` says how it runs (one copy, a volume at `/data`, a health check). Set `TRAMO_DATA=/data`, `TELEGRAM_BOT_TOKEN` and `TRAMO_EDITOR_PASSWORD` as variables of the service and run `railway up`. Only one Tramo at a time can use the bot: on your computer, add `--no-telegram`.
 
 ## Run the tests
 

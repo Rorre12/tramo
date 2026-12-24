@@ -1,0 +1,8 @@
+.venv
+.env
+*.db
+*.db-*
+*.gpkg
+tests
+scripts
+.railway

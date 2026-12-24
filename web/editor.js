@@ -155,6 +155,20 @@ form.addEventListener('submit', async event => {
   if (published) { fill(); setTimeout(load, 2500) }
   $('publish').disabled = false
 })
+/** What an authority posted, pasted as it is. It fills what it understands and says what is missing. */
+$('read').addEventListener('click', async () => {
+  const text = $('post').value.trim()
+  if (!text) return $('post').focus()
+  try {
+    const found = await api('/editor/read', { text }), at = found.section && board.events.find(e => e.section === found.section)?.event
+    fill({ ...found, event: at || undefined })
+    if (found.road) { form.road.value = found.road; chooseRoad(null) }
+    const missing = [[form.url, 'el enlace'], [form.road, 'la carretera'], [form.km_from, 'el kilómetro'], [form.status, 'el estado']].filter(([field]) => !field.value && !(field === form.km_from && $('kms').hidden))
+    say(missing.length ? `Listo. Falta ${missing.map(([, name]) => name).join(', ')}. Revisa también la hora de la publicación.` : 'Listo. Revísalo, y también la hora de la publicación, antes de publicar.')
+    ;(missing[0]?.[0] ?? form.published).focus()
+    $('post').value = ''
+  } catch (error) { say(error.message) }
+})
 form.road.addEventListener('input', () => chooseRoad(null))
 form.section.addEventListener('change', sectionChanged)
 $('clear').addEventListener('click', () => fill())

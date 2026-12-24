@@ -1,7 +1,7 @@
-"""Read the official sources: Civil Protection bulletins, SMN forecast and cold fronts.
+"""Read the official sources: Civil Protection bulletins and stations, SMN forecast and cold fronts.
 
-Nothing read here is published on its own. A bulletin only becomes a notice
-after the editor confirms the road section and its status.
+Nothing read here changes the state of a road on its own. A bulletin is quoted with its link, and it
+only becomes a notice after the editor confirms the road section and its status.
 
 Run `python -m tramo.sources` to try them live.
 """
@@ -16,6 +16,8 @@ from tramo.config import CHIAPAS, spoken_time
 from tramo.kilometre import find_kms
 
 BULLETINS = "https://proteccioncivil.chiapas.gob.mx/prensa"
+STATIONS = "https://proteccioncivil.chiapas.gob.mx/estacionesMetereologicas"
+STATION = "https://proteccioncivil.chiapas.gob.mx/api/estaciones/"
 HOURS = "https://smn.conagua.gob.mx/tools/GUI/webservices/?method=3"
 FRONTS = "https://smn.conagua.gob.mx/tools/GUI/PortalLaravel/public/WebAvisoFfrios"
 USER_AGENT = "Mozilla/5.0 (compatible; notice-reader/1.0)"
@@ -26,7 +28,14 @@ BODY = re.compile(r'<div class="text-body-secondary"[^>]*>(.*?)</div>', re.S)
 ROAD_WORDS = re.compile(
     r"\b(carreter\w*|tramos?|caminos?|puentes?|vialidad\w*|vehicular\w*|"
     r"circulaci[oó]n|derrumbes?|deslizamientos?|socav[oó]n\w*|deslaves?)\b", re.I)
-
+# What tells that something happened to a road, and what only fears it or plans it
+DAMAGE = re.compile(
+    r"\b(derrumb\w*|desliza\w*|deslaves?|socav[oó]n\w*|hundimientos?|colaps\w*|cierres?|cerrad[oa]s?|restric\w*|afectaci\w*|"
+    r"afectad[oa]s?|dañ\w*|interrumpid\w*|obstru\w*|bloquead\w*|bloqueos?|inunda\w*|desbord\w*|incomunicad\w*|ca[ií]da de|ca[ií]d[oa]s?|"
+    r"un solo carril|paso provisional)\b", re.I)
+MAYBE = re.compile(r"\b(podr[ií]an?|en caso de|probab\w*|posibles?|se recomienda|recomendaci\w*|recomend[oó]|simulacros?|evitar)\b", re.I)
+STATION_CARD = re.compile(r'data-id="(\d+)"[^>]*?data-city="([^"]+)"')
+OUTSIDE = 43  # the kind of sensor with the rain gauge; the others are of the console, indoors
 
 ROW = re.compile(rb"\{[^{}]*\}")
 ISSUED = re.compile(r"Emisi[oó]n:\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
@@ -68,8 +77,31 @@ def parse_bulletin(page):
     return {
         "number": heading[1], "date": heading[2], "title": plain(heading[3]), "text": text,
         "road_sentences": [s for s in sentences if ROAD_WORDS.search(s)],
+        "roads": [s for s in sentences if ROAD_WORDS.search(s) and DAMAGE.search(s) and not MAYBE.search(s)],
         "kms": find_kms(text),
     }
+
+
+def parse_station_list(page):
+    """[(number, town), ...] of the weather stations of Civil Protection."""
+    found = list(dict.fromkeys((number, " ".join(html.unescape(city).split())) for number, city in STATION_CARD.findall(page)))
+    if not found:
+        raise SourceChanged("no stations in the Civil Protection page")
+    return found
+
+
+def parse_station(raw):
+    """The rain that a station has measured and when it said it, or None if it says nothing."""
+    try:
+        for sensor in json.loads(raw).get("sensors") or []:
+            data = sensor.get("data") or []
+            if sensor.get("sensor_type") == OUTSIDE and data and data[0].get("rainfall_last_60_min_mm") is not None:
+                return {"at": float(data[0]["ts"]), "now_mm": float(data[0].get("rainfall_last_15_min_mm") or 0),
+                        "hour_mm": float(data[0]["rainfall_last_60_min_mm"]),
+                        "day_mm": float(data[0].get("rainfall_last_24_hr_mm") or 0)}
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise SourceChanged(f"unexpected station: {error!r}") from error
+    return None
 
 
 # States whose towns are on some way to Chiapas: their INEGI number and their name in the file.
@@ -144,6 +176,8 @@ def main():
     print(len(latest), "bulletins. Latest:", latest[0]["id"], latest[0]["title"])
     bulletin = parse_bulletin(fetch(latest[0]["url"]).decode("utf-8"))
     print(bulletin["date"], "| about roads:", bulletin["road_sentences"], "| km:", bulletin["kms"])
+    for number, city in parse_station_list(fetch(STATIONS).decode("utf-8"))[:4]:
+        print("Station of", city, parse_station(fetch(STATION + number)))
     front = parse_front(fetch(FRONTS).decode("utf-8"))
     print("Cold front notice", front["number"], spoken_time(front["issued_at"]), front["mentions"])
     for code, hours in parse_hours(fetch(HOURS), ["07101", "07068", "27004"]).items():

@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     chat INTEGER NOT NULL, trip TEXT NOT NULL, PRIMARY KEY (chat, trip));
 CREATE TABLE IF NOT EXISTS deliveries (
     notice INTEGER NOT NULL, chat INTEGER NOT NULL, result TEXT NOT NULL, PRIMARY KEY (notice, chat));
+CREATE TABLE IF NOT EXISTS told (  -- bulletins that quote a trip
+    bulletin TEXT NOT NULL, chat INTEGER NOT NULL, PRIMARY KEY (bulletin, chat));
 CREATE TABLE IF NOT EXISTS reports (
     id INTEGER PRIMARY KEY, chat INTEGER NOT NULL, trip TEXT NOT NULL, stop INTEGER NOT NULL,
     kind TEXT NOT NULL, at REAL NOT NULL, hidden INTEGER NOT NULL DEFAULT 0);
@@ -185,10 +187,25 @@ class Store:
         return [row["chat"] for row in self._read(
             f"SELECT DISTINCT chat FROM subscriptions WHERE trip IN ({marks})", *trips)]
 
+    def followers(self, now):
+        """{trip: [chat, ...]} of who follows it or has not arrived yet."""
+        found = {}
+        for row in self._read("SELECT trip, chat FROM subscriptions UNION SELECT trip, chat FROM departures WHERE until > ?", now):
+            found.setdefault(row["trip"], []).append(row["chat"])
+        return found
+
+    def claim_told(self, bulletin, chat):
+        """True only the first time that a bulletin goes to a person."""
+        return bool(self._write("INSERT OR IGNORE INTO told VALUES (?, ?)", bulletin, chat).rowcount)
+
+    def untold(self, bulletin, chat):
+        """It did not arrive: in a moment it is tried again."""
+        self._write("DELETE FROM told WHERE bulletin = ? AND chat = ?", bulletin, chat)
+
     def forget(self, chat):
         """Delete everything known about a person."""
         with self._lock, self._db:
-            for table in ("subscriptions", "deliveries", "reports", "departures"):
+            for table in ("subscriptions", "deliveries", "told", "reports", "departures"):
                 self._db.execute(f"DELETE FROM {table} WHERE chat = ?", (chat,))
 
     # Departures: who asked for a message before leaving, one for each trip. They are deleted when it ends.

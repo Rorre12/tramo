@@ -30,3 +30,4 @@ input, select, textarea { width: 100%; min-height: 2.9rem; padding: .5rem .9rem;
 
 @media (min-width: 900px) { .panel { padding-inline: 1.6rem; } .columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } #notice { position: sticky; top: 1.4rem; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.paste { display: grid; gap: .5rem; padding: .9rem 1rem 1rem; border-radius: 18px; background: #dff0ea; } .paste button { justify-self: start; background: #fff; }

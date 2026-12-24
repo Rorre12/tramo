@@ -28,6 +28,9 @@
   <div id="work" class="columns" hidden>
     <form id="notice" class="stack">
       <h2 id="form-title">Nuevo aviso</h2>
+      <div class="paste"><label for="post">Pega aquí la publicación y el aviso se llena solo</label>
+        <textarea id="post" rows="3" maxlength="6000" placeholder="El texto de Facebook o X, y su enlace"></textarea>
+        <button type="button" class="quiet" id="read">Llenar el aviso</button></div>
       <div><label for="url">Enlace a la publicación oficial</label><input id="url" name="url" type="url" required placeholder="https://www.facebook.com/..."></div>
       <div class="pair">
         <div><label for="source">Quién lo dice</label><select id="source" name="source" required></select></div>

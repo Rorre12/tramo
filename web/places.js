@@ -56,7 +56,7 @@ export function createPicker({ dialog, wide, places, store, onpick, onmap }) {
   }
   function mine() {
     const pinned = store.read('pinned', []).filter(id => by.has(id)), recent = store.read('recent', []).filter(id => by.has(id) && !pinned.includes(id)), ids = [...pinned, ...recent]
-    if (!ids.length) return null
+    if (!ids.length) return group('Los más grandes', rows([...places].sort((a, b) => b.people - a.people).slice(0, 5))) // the first visit
     const keep = id => { const on = pinned.includes(id); return el('button', { type: 'button', class: 'keep', 'aria-pressed': String(on), 'aria-label': on ? `Quitar ${by.get(id).name} de fijos` : `Fijar ${by.get(id).name}`, onclick: () => { store.write('pinned', on ? pinned.filter(x => x !== id) : [...pinned, id]); full(); list.querySelector(`[data-keep="${id}"]`)?.focus() }, 'data-keep': id }, icon('keep', 20)) }
     return group(el('h3', {}, 'Tus viajes', recent.length ? el('button', { type: 'button', class: 'more', onclick: () => { store.write('recent', []); full() } }, 'Borrar recientes') : null), el('ul', {}, ...ids.map(id => row(by.get(id), { extra: keep(id) }))))
   }

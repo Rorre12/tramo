@@ -751,9 +751,9 @@ class Reading(unittest.TestCase):
             for minute in range(100):
                 clock.time = NOW + minute * 60
                 readers.check()
-        self.assertEqual([at / 60 for url, at in tried if url == sources.BULLETINS], [0, 5, 15, 35, 65, 95])
+        self.assertEqual([at / 60 for url, at in tried if url == sources.BULLETINS], [0, 5, 15, 30, 45, 60, 75, 90])
         told = readers.health()["bulletins"]
-        self.assertEqual((told["late"], told["readings"], told["failed"], told["seconds"]), (True, 6, 6, None))
+        self.assertEqual((told["late"], told["readings"], told["failed"], told["seconds"]), (True, 8, 8, None))
 
 
 class PointsOfTheMap(unittest.TestCase):
@@ -990,7 +990,7 @@ class WholeJourney(unittest.TestCase):
         with TestClient(create_app(store, "", readers=readers, use_telegram=False, trips=TRIPS)) as web:
             well = web.get("/api/health")
             self.assertEqual((well.status_code, well.json()["parts"]), (200, {"database": True, "readers": True}))
-            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "fronts", "rivers"})
+            self.assertEqual(set(well.json()["sources"]), {"forecast", "bulletins", "stations", "fronts", "rivers"})
             readers.stop()
             for thread in threading.enumerate():
                 if thread.name == "readers":

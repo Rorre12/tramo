@@ -199,6 +199,8 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
     /** Another way or another place while the map is open. */
     way({ way, trip, board, leaving }, stay) { if (!stay) whole = false; face(); buttons(); if (!map) return; map.hour(leaving); map.show(way, trip, board); if (shown && !stay) map.frame(false, 1200) },
     hour(at) { if (told) map.tip(null); map?.hour(at) },
+    /** The sheet went up or down: the trip takes the room that is left, unless somebody moved the map. */
+    fit() { if (map && shown && !map.mine) map.frame(whole, 520) },
     resize() { if (!map) return; map.resize(); if (shown && !map.mine) map.frame(whole, 0) },
     pause(value) { if (map && shown) map.pause(value) },
   }

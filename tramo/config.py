@@ -19,6 +19,12 @@ def setting(name, default=""):
     return value or default
 
 
+def address():
+    """Where people open the page, without a final slash. Empty if it only lives in this computer."""
+    domain = setting("RAILWAY_PUBLIC_DOMAIN")  # the hosting says it by itself
+    return setting("TRAMO_URL", f"https://{domain}" if domain else "").rstrip("/")
+
+
 class Clock:
     """The current time, or a past day that is being replayed."""
 
@@ -47,6 +53,11 @@ def spoken_time(timestamp):
     moment = local(timestamp)
     month = "ene feb mar abr may jun jul ago sep oct nov dic".split()[moment.month - 1]
     return f"{moment.day} {month}, {spoken_hour(timestamp)}"
+
+
+def spoken_date(iso):
+    """'8 dic', from '2026-12-08'"""
+    return spoken_time(datetime.fromisoformat(iso + "T12:00:00").replace(tzinfo=CHIAPAS).timestamp()).split(",")[0]
 
 
 def spoken_day(timestamp, now):

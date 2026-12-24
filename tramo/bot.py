@@ -3,9 +3,10 @@ import logging
 import threading
 from datetime import timedelta
 
-from tramo import leaving, reports, telegram
-from tramo.config import Clock, local, setting, spoken_day, spoken_hour
+from tramo import civil, leaving, reports, telegram
+from tramo.config import Clock, address, local, spoken_date, spoken_day, spoken_hour
 from tramo.notices import REPLAY_LABEL, STATE_TEXT, board, correction, message, spoken_way, spot
+from tramo.trips import both
 
 log = logging.getLogger("tramo.bot")
 HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas desde Tuxtla (por ejemplo: Palenque) y te digo qué "
@@ -32,6 +33,16 @@ def rows(buttons, width=1):
     """[(text, data), ...] as a Telegram keyboard."""
     keys = [{"text": text, "callback_data": data} for text, data in buttons]
     return {"inline_keyboard": [keys[i:i + width] for i in range(0, len(keys), width)]}
+
+
+def bulletin_text(bulletin, names):
+    towns = bulletin["towns"]
+    towns = both(*towns) if len(towns) == 2 else leaving.and_list(towns)
+    return "\n\n".join([
+        f"Protección Civil publicó un comunicado ({spoken_date(bulletin['date'])}) sobre daños en caminos que nombra {towns}, "
+        f"en tu camino a {leaving.and_list(names)}.",
+        *(f"«{quote}»" for quote in bulletin["quotes"][:1]), f"Completo: {bulletin['url']}",
+        "No trae la hora ni dice cómo está el camino en este momento. Antes de salir, confirma con Protección Civil."])
 
 
 class Bot:
@@ -67,9 +78,21 @@ class Bot:
         if silent:
             lines += ["Sin avisos: " + ", ".join(silent), ""]
         lines += ["No oficial. " + reports.spoken(g) for g in shown["reports"] if g["trip"] in mine]
+        for bulletin, _ in self.quoted(mine).values():
+            lines += [leaving.quoted(bulletin), ""]
         lines += leaving.warning(self.outlook()["front"], self.clock.now())
         head = "Repetición del 8 de diciembre.\n\n" if self.replay else ""
         return head + "\n".join(lines).strip() + "\n\n" + SILENCE
+
+    def quoted(self, mine):
+        """{bulletin: (what it says, the trips it is about)} of the recent ones that name a town of some trips."""
+        found, now, bulletins = {}, self.clock.now(), self.outlook().get("bulletins", [])
+        if not any(b["roads"] for b in civil.recent(bulletins, now)):
+            return found
+        for trip in (t for t in self.trips.by_id if t in mine):
+            for bulletin in civil.said(bulletins, self.trips, self.trips.options(trip), now):
+                found.setdefault(bulletin["id"], (bulletin, []))[1].append(trip)
+        return found
 
     def card(self, chat, trip):
         """One trip: how it is, and what can be done with it."""
@@ -145,8 +168,7 @@ class Bot:
             lines += ["Te escribo tarde: Tramo estuvo apagado a la hora que me pediste.", ""]
         lines += leaving.brief(self.trips, trip, departure["leave_at"], now,
                                board(self.store, self.trips, now)["events"], self.outlook())
-        page = setting("TRAMO_URL")
-        lines += ["", f"Míralo en el mapa: {page.rstrip('/')}/#{trip}"] if page else []
+        lines += ["", f"Míralo en el mapa: {address()}/#{trip}"] if address() else []
         lines += ["", "Si sale un aviso oficial antes de que llegues, te lo mando. Antes de salir, confirma con Protección Civil."]
         return "\n".join(lines), rows([("Contar cómo está el camino", "rep:" + trip),
                                        ("Ya no voy", f"no:{trip}:{leaving.stamp(departure['leave_at'])}")])
@@ -295,6 +317,24 @@ class Bot:
         for chat in dict.fromkeys(self.store.subscribers(crossing) + self.store.travellers(crossing, now)):
             self._send_notice(notice, chat, crossing, events)
 
+    def tell_bulletins(self):
+        """A bulletin that names a town of a trip, with its own words, to whoever follows it. Once per person."""
+        followers = self.store.followers(self.clock.now())
+        for key, (bulletin, about) in self.quoted(followers).items():
+            for chat in dict.fromkeys(chat for trip in about for chat in followers[trip]):
+                if self._tries.get((key, chat), 0) >= TRIES or not self.store.claim_told(key, chat):
+                    continue
+                names = [self.name(t) for t in about if chat in followers[t]]
+                try:
+                    self._say(chat, bulletin_text(bulletin, names))
+                except telegram.TelegramError as error:
+                    if error.code == 403:
+                        self.store.forget(chat)
+                        continue
+                    self._tries[key, chat] = self._tries.get((key, chat), 0) + 1
+                    self.store.untold(key, chat)
+                    log.warning("bulletin not delivered: %s", error)
+
     def deliver_again(self):
         """What a failure of the network stopped, while it is still the news."""
         now, events = self.clock.now(), None
@@ -347,7 +387,7 @@ class Bot:
     def watch(self):
         """What goes out at its hour, and what did not arrive the first time."""
         while not self._stop.wait(EVERY):
-            for job in (self.write_before_leaving, self.deliver_again):
+            for job in (self.write_before_leaving, self.deliver_again, self.tell_bulletins):
                 try:
                     job()
                 except Exception:  # one odd departure must not stop the rest

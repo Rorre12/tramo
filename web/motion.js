@@ -79,9 +79,9 @@ const feel = v => { const t = smooth(FLICK * .4, FLICK * 1.6, Math.abs(v)); retu
  * A sheet that rests at some stops. stops() gives how far down it is at each one, from open (0) to low.
  * It follows the finger, keeps its speed when let go and lands where that speed was taking it.
  */
-export function sheet({ el, body, stops, onmove = () => {}, onlevel = () => {} }) {
+export function sheet({ el, body, stops, at = stops().length - 1, onmove = () => {}, onlevel = () => {} }) {
   const SLOP = 10, track = tracker()
-  let tops = stops().map(Math.round), level = tops.length - 1, drag = null, pull = null, size = el.offsetHeight, ended = -1e9, off = false
+  let tops = stops().map(Math.round), level = at, drag = null, pull = null, size = el.offsetHeight, ended = -1e9, off = false
   const s = spring(tops[level], y => { if (off) return; el.style.transform = `translate3d(0,${y.toFixed(2)}px,0)`; onmove(y) })
   const soft = y => y < tops[0] ? tops[0] - rubber(tops[0] - y, size) : y > tops.at(-1) ? tops.at(-1) + rubber(y - tops.at(-1), size) : y
   const hard = y => y < tops[0] ? tops[0] - unrubber(tops[0] - y, size) : y > tops.at(-1) ? tops.at(-1) + unrubber(y - tops.at(-1), size) : y

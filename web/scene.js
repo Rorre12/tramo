@@ -275,15 +275,26 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
     canvas.style.height = tallest + 'px'; canvas.width = Math.ceil(W * dpr); canvas.height = Math.round(tallest * dpr)
     shapes = true; wake()
   }
-  function resize(width, height, floorAt, whole = false) {
-    W = width; H = height; bottom = floorAt; narrow = W < 640; framed = whole
-    span = narrow ? clamp(bottom * .41, 160, 250) : clamp(bottom * .48, 215, 380)
+  function lay(floorAt) {
+    bottom = floorAt
+    span = narrow ? clamp(bottom * .41, 160, 310) : clamp(bottom * .48, 215, 380)
     meadow = bottom - (narrow ? 12 : 18); near = narrow ? 1 : 1.35
     ground = bottom - (narrow ? bottom < 460 ? 66 : 74 : 92)
     many = clamp(W * bottom / 260000, .5, 1)
+  }
+  function resize(width, height, floorAt, whole = false) {
+    W = width; H = height; narrow = W < 640; framed = whole
+    lay(floorAt)
     ratio = Math.min(devicePixelRatio || 1, 2)
     over.width = Math.ceil(W * ratio); over.height = Math.ceil(H * ratio)
     size()
+  }
+  /** The sheet goes down and the land with it, in every frame of the finger. */
+  function sink(floorAt) {
+    if (Math.abs(floorAt - bottom) < .5) return
+    lay(floorAt); shapes = true
+    if (!framed && Math.min(H, bottom + 60) > canvas.offsetHeight) { canvas.style.height = H + 'px'; canvas.height = Math.round(H * Math.min(devicePixelRatio || 1, sharp)); cancelAnimationFrame(raf); raf = 0; if (!away) frame(performance.now()) } // it is painted at once: an empty canvas would be seen
+    else wake()
   }
 
   // ---- Changes
@@ -309,7 +320,7 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
   const setHour = seconds => { leaving = seconds; colours = true; still = false; touch(); wake() }
 
   return {
-    setWay, setHour, resize, touch, wake, here, show, cam, look, veil, during,
+    setWay, setHour, resize, sink, touch, wake, here, show, cam, look, veil, during,
     get way() { return way }, get km() { return km }, get moving() { return Boolean(moving) }, get size() { return { W, H, bottom, narrow } }, get sun() { return sun }, get frame() { return heavy },
     get skyAt() { return (x, row) => { const j = clamp(Math.floor(place(uAt(x)) * TINTS), 0, TINTS - 1), i = (row * TINTS + j) * 4; return [tint[i], tint[i + 1], tint[i + 2]] } },
     xOf: k => xOf(k / way.long), yOf: k => floor(xOf(k / way.long)), kmAt: x => clamp(uAt(x), 0, 1) * way.long, floor, crest,

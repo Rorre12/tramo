@@ -10,6 +10,7 @@ import secrets
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
@@ -17,11 +18,12 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
-from tramo import feeds
+from tramo import civil, feeds
 from tramo import replay as replay_day
 from tramo.bot import Bot
-from tramo.config import ROOT, Clock, setting
+from tramo.config import ROOT, Clock, address, setting
 from tramo.notices import SOURCES, STATUSES, Rejected, board, check, closed, public, worst_of
+from tramo.posts import read_post
 from tramo.readers import Readers
 from tramo.ready import Files, Ready
 from tramo.sky import GIBS, Sky
@@ -30,7 +32,8 @@ from tramo.trips import Trips, UnknownPlace
 from tramo.weather import along, current_front, everywhere
 
 WEB = ROOT / "web"
-LOGIN_TRIES, LOGIN_WINDOW = 5, 60
+LOGIN_TRIES, LOGIN_WINDOW = 5, 60   # for each address
+LOGIN_ALL = 30                      # and for all of them together, because an address can be made up
 FRESH = 300  # seconds that the rain of a trip is good for everybody: it is by hour
 TILES = "https://tiles.openfreemap.org"
 RELIEF = "https://s3.amazonaws.com/elevation-tiles-prod/"
@@ -53,6 +56,7 @@ class SafeHeaders:
 
     async def __call__(self, scope, receive, send):
         path = Request(scope).url.path if scope["type"] == "http" else ""
+        safe = scope.get("scheme") == "https"
 
         async def with_headers(message):
             if message["type"] == "http.response.start":
@@ -60,6 +64,8 @@ class SafeHeaders:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "no-referrer"
+                if safe:
+                    headers["Strict-Transport-Security"] = "max-age=31536000"
                 if not path.startswith("/docs"):
                     headers["Content-Security-Policy"] = CSP
                 if path.startswith("/api/") or path in ("/", "/editor"):
@@ -81,6 +87,10 @@ class NoticeIn(BaseModel):
     hours: float = Field(12, gt=0, le=72)
     event: int | None = None   # the event this notice updates
     draft: int | None = None   # the draft it comes from
+
+
+class Post(BaseModel):
+    text: str = Field(min_length=1, max_length=6000)
 
 
 class Hidden(BaseModel):
@@ -108,7 +118,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         now = clock.now()
         return current_front(replay_day.front(now) if replay else readers.front, now)
 
-    bot.outlook = lambda: {"hours": readers.hours, "front": front(), "sources": None if replay else readers.state()}
+    bot.outlook = lambda: {"hours": readers.hours, "front": front(), "sources": None if replay else readers.state(),
+                           "bulletins": readers.bulletins, "stations": readers.stations}
 
     @asynccontextmanager
     async def lifespan(_):
@@ -182,7 +193,9 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         """Notices and reports on screen, and the state of the trips that have a notice."""
         now = clock.now()
         return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
-                "front": front(), "address": setting("TRAMO_URL").rstrip("/") or None, **board(store, trips, now)}
+                "front": front(), "address": address() or None,
+                "bulletins": [{key: b[key] for key in ("title", "date", "url")} for b in readers.bulletins[:3]],
+                **board(store, trips, now)}
 
     @app.get("/api/notices")
     def get_notices():
@@ -194,23 +207,23 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 
     # The same notices for other programs. Any page can read them.
 
-    def address(request):
+    def served_at(request):
         """Where this is served, also if it lives inside another site."""
         here = f"{request.url.scheme}://{request.url.netloc}{request.scope.get('root_path', '')}"
-        return (setting("TRAMO_URL") or here).rstrip("/")
+        return address() or here.rstrip("/")
 
     OPEN = {"Access-Control-Allow-Origin": "*"}
 
     @app.get("/api/notices.atom")
     def get_atom(request: Request):
         """The notices of the last 30 days, also the withdrawn ones, for feed readers."""
-        body = feeds.atom(store.changed_since(clock.now() - feeds.KEPT), trips, address(request), started, replay)
+        body = feeds.atom(store.changed_since(clock.now() - feeds.KEPT), trips, served_at(request), started, replay)
         return ready.answer(request, "atom", body, lambda: body, "application/atom+xml", **OPEN)
 
     @app.get("/api/notices.geojson")
     def get_geojson(request: Request):
         """What is on screen now, to put on another map."""
-        found = feeds.geojson(board(store, trips, clock.now()), trips, address(request), replay)
+        found = feeds.geojson(board(store, trips, clock.now()), trips, served_at(request), replay)
         return ready.answer(request, "geojson", found, lambda: found, "application/geo+json", **OPEN)
 
     @app.get("/api/notices/{notice}.cap")
@@ -237,12 +250,15 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def get_trip(request: Request, trip: str = Depends(known)):
         """The ways to a place: the usual one, the detour if it is closed and the really different ones.
         Each with its state, its relief, the rain that waits at every town, by departure hour, where no company
-        guarantees signal and the large rivers with more water than usual."""
+        guarantees signal, the large rivers with more water than usual, what the stations of Civil Protection
+        measure now and its recent bulletins that name a town of the way."""
         now, events, version = seen()
         return ready.answer(request, f"trip {trip}", version, lambda: {
             **{k: trips.by_id[trip][k] for k in ("id", "name", "region", "lon", "lat")}, "ways": [
                 {**way, **worst_of(way["steps"], events), "weather": along(way, readers.hours, now),
-                 "rivers": trips.rivers.rising(way["steps"], trips.lengths, readers.flows, now)}
+                 "rivers": trips.rivers.rising(way["steps"], trips.lengths, readers.flows, now),
+                 "measured": civil.rain_on(way, readers.stations, trips, now),
+                 "said": civil.said(readers.bulletins, trips, [way], now)}
                 for way in trips.options(trip, closed(events))]})
 
     @app.get("/api/trips/{trip}/find")
@@ -276,17 +292,18 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     # Editor
 
     @app.post("/api/login")
-    def login(form: Login, response: Response):
-        now = time.monotonic()
-        failures[:] = [t for t in failures if now - t < LOGIN_WINDOW]
-        if len(failures) >= LOGIN_TRIES:
+    def login(form: Login, request: Request, response: Response):
+        now, who = time.monotonic(), request.client.host if request.client else ""
+        failures[:] = [(t, a) for t, a in failures if now - t < LOGIN_WINDOW]
+        if len(failures) >= LOGIN_ALL or sum(a == who for _, a in failures) >= LOGIN_TRIES:
             raise HTTPException(429, "Demasiados intentos. Espera un minuto.")
         if not password or not secrets.compare_digest(form.password.encode(), password.encode()):
-            failures.append(now)
+            failures.append((now, who))
             raise HTTPException(401, "Contraseña incorrecta.")
         session = secrets.token_urlsafe(32)
         sessions.add(session)
-        response.set_cookie("tramo_editor", session, httponly=True, samesite="strict", max_age=12 * 3600)
+        response.set_cookie("tramo_editor", session, httponly=True, samesite="strict", max_age=12 * 3600,
+                            secure=request.url.scheme == "https")
         return {"ok": True}
 
     @app.post("/api/logout")
@@ -300,6 +317,11 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
         return {"drafts": store.open_drafts(), "deliveries": store.delivery_counts(),
                 "sources": {key: name for key, (name, _) in SOURCES.items()}, "statuses": STATUSES,
                 "roads": trips.roads_for_notices(), "bot_error": bot.error, "health": readers.health()}
+
+    @app.post("/api/editor/read", dependencies=[Depends(editor)])
+    def read(form: Post):
+        """What a pasted post says, to fill in the form. It publishes nothing."""
+        return read_post(form.text, trips)
 
     @app.post("/api/notices", dependencies=[Depends(editor)])
     def publish(form: NoticeIn, tasks: BackgroundTasks):
@@ -338,7 +360,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def check_sources():
         if replay:
             raise HTTPException(409, "En la repetición no se leen las fuentes de hoy.")
-        readers.check("bulletins", "fronts")
+        readers.check("bulletins", "stations", "fronts")
         return readers.state()
 
     @app.post("/api/replay/advance", dependencies=[Depends(editor)])
@@ -362,7 +384,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def invitation(request: Request, trip: str = Depends(known)):
         """The link that people pass on. The chat reads its title and its picture, and who opens it goes to the trip.
         It never says how the road is: chats keep the card of a link for days."""
-        name, here = html.escape(trips.by_id[trip]["name"]), html.escape(address(request))
+        name, here = html.escape(trips.by_id[trip]["name"]), html.escape(served_at(request))
         title, text = f"De Tuxtla a {name}: míralo antes de salir", "Los avisos oficiales, la lluvia a la hora en que pasas y los otros caminos."
         return HTMLResponse(f"""<!doctype html>
 <html lang="es-MX"><head><meta charset="utf-8"><title>{title}</title>
@@ -384,17 +406,21 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--replay", action="store_true", help="relive the closure of 8 December 2026")
     cli.add_argument("--no-telegram", action="store_true", help="do not start the bot")
-    cli.add_argument("--port", type=int, default=8000)
+    cli.add_argument("--port", type=int, help="8000 if nobody says another one")
     args = cli.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     password = setting("TRAMO_EDITOR_PASSWORD")
     if not password:
         print("TRAMO_EDITOR_PASSWORD is missing in .env: the editor panel stays locked.")
+    # A hosting says its port in PORT. There everybody can come in, through its proxy; at home, only this computer.
+    hosted = setting("PORT")
+    port, folder = args.port or int(hosted or 8000), Path(setting("TRAMO_DATA", str(ROOT)))
     # The replay keeps its own subscriptions and never touches the real notices.
-    store = Store(ROOT / ("replay.db" if args.replay else "tramo.db"))
+    store = Store(folder / ("replay.db" if args.replay else "tramo.db"))
     app = create_app(store, password, args.replay, use_telegram=not args.no_telegram)
-    print(f"Tramo: http://127.0.0.1:{args.port}  Editor: http://127.0.0.1:{args.port}/editor")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    print(f"Tramo: {address() or f'http://127.0.0.1:{port}'}  Editor: {address() or f'http://127.0.0.1:{port}'}/editor", flush=True)
+    uvicorn.run(app, host="0.0.0.0" if hosted else "127.0.0.1", port=port, log_level="warning",
+                proxy_headers=bool(hosted), forwarded_allow_ips="*" if hosted else None, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":
