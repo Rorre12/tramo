@@ -33,7 +33,9 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
-        self.press = Press(trips, fetch, *((time.sleep, sources.fetch_new) if fetch is sources.fetch else (lambda seconds: None,)))  # an invented page needs no rest
+        # One outlet that hangs makes all of them wait, so here the patience is short. An invented page needs no rest.
+        self.press = (Press(trips, lambda url: sources.fetch_new(url)[0], time.sleep, sources.fetch_new) if fetch is sources.fetch else
+                      Press(trips, fetch, lambda seconds: None))
         self.news = lambda: None  # what to do after reading what somebody says about a road
         self.ask = lambda draft: None  # and with a bulletin that tells how a road is
         self.hurry = lambda: False  # whether a closure waits for one more voice

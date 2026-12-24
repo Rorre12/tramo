@@ -240,7 +240,7 @@ class Press:
                 return []
             self.rest(url)
             return parse_posts(self.fetch(url + "date_gmt,link,title,content"))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        except (HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:  # if the site is down, its feed is too
             log.info("%s: %r", url, error)
             return None
 

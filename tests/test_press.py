@@ -153,6 +153,19 @@ class Reading(unittest.TestCase):
         broken = True
         self.assertEqual([a["key"] for a in reader.read("alerta", NOW)], [found["key"]])  # its feed is still there
 
+    def test_a_site_that_hangs_is_left_at_once(self):
+        asked = []
+
+        def fetch(url):
+            asked.append(url)
+            if not url.endswith("robots.txt"):
+                raise TimeoutError
+            return b""
+
+        with self.assertRaises(TimeoutError):
+            Press(TRIPS, fetch, lambda seconds: None).read("alerta", NOW)
+        self.assertEqual(len(asked), 2)  # robots.txt and its links, and not also its feed
+
     def test_what_did_not_change_is_not_read_again(self):
         item = "<item><title>Cierre</title><link>https://x.mx/{}</link><pubDate>Tue, 08 Dec 2026 14:00:00 +0000</pubDate><description>x</description></item>"
         marks_seen, mark, body = [], "a", item.format(1)
