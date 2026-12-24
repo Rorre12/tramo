@@ -6,6 +6,7 @@ import argparse
 import html
 import logging
 import mimetypes
+import re
 import secrets
 import threading
 import time
@@ -14,14 +15,14 @@ from pathlib import Path
 
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import MutableHeaders
 
 from tramo import civil, feeds
 from tramo import replay as replay_day
 from tramo.bot import Bot
-from tramo.config import ROOT, Clock, address, setting
+from tramo.config import ROOT, Clock, Moment, address, setting
 from tramo.desk import Desk
 from tramo.newsroom import Newsroom
 from tramo.notices import SOURCES, STATUSES, Rejected, board, closed, public, worst_of
@@ -77,6 +78,26 @@ class SafeHeaders:
         await self.app(scope, receive, with_headers if path else send)
 
 
+class OnlyTrips:
+    """Of a past day the public sees the trips and nothing else: no panel, no notices for other programs, and nothing
+    that a search engine could take for the news of today."""
+    SHOWN = re.compile(r"/(|api/(board|places|rain|network|municipalities|closure|trips/[a-z0-9-]+)|[\w-]+\.(js|css|svg|webp|webmanifest)|vendor/[\w./-]+)")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        async def hidden(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Robots-Tag"] = "noindex"
+            await send(message)
+
+        path = scope["path"].removeprefix(scope.get("root_path", ""))
+        if scope["method"] not in ("GET", "HEAD") or not self.SHOWN.fullmatch(path):
+            return await Response(status_code=404)(scope, receive, hidden)
+        await self.app(scope, receive, hidden)
+
+
 class NoticeIn(BaseModel):
     section: str
     km_from: float | None = Field(None, ge=0, le=2000)
@@ -108,9 +129,11 @@ class Login(BaseModel):
 
 
 def create_app(store, password, replay=False, bot=None, readers=None, background=True,
-               use_telegram=True, sky=None, trips=None):
-    trips = trips or Trips()
-    clock = Clock(replay_day.START) if replay else Clock()
+               use_telegram=True, sky=None, trips=None, relive=False):
+    """replay: True for the day of the closure with its panel, or the name of one of its moments. relive: whether
+    those moments can also be opened from the page of today."""
+    trips, moment = trips or Trips(), replay_day.MOMENTS.get(replay)
+    clock = Moment(moment) if moment else Clock(replay_day.START) if replay else Clock()
     bot = bot or Bot(store, trips, replay)
     bot.clock = clock
     sky = sky or Sky()
@@ -118,8 +141,10 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     desk = Desk(store, trips, clock, bot)
     bot.newsroom, readers.news = Newsroom(bot, desk), desk.gather
     readers.ask, readers.hurry, readers.shut = desk.ask, desk.hunting, desk.shut
-    sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready()
-    if replay:
+    sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready(40 if moment else 500)
+    if moment:
+        replay_day.publish(desk, clock)
+    elif replay:
         store.clear_notices()
         replay_day.load(store, clock)
 
@@ -207,7 +232,8 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     def get_board(start: str = Depends(leaving_from)):
         """Notices and reports on screen, and the state of the trips from a place that have a notice."""
         now = clock.now()
-        return {"now": now, "replay": replay, "sources": readers.state(), "telegram": bot.username,
+        return {"now": now, "replay": {"at": replay, "moments": {name: when.timestamp() for name, when in replay_day.MOMENTS.items()}} if moment else replay,
+                "relive": f"{replay_day.PLACE}/cierre/" if relive else None, "sources": readers.state(), "telegram": bot.username,
                 "front": front(), "address": address() or None,
                 "bulletins": [{key: b[key] for key in ("title", "date", "url")} for b in readers.bulletins[:3]],
                 **board(store, trips, now, () if start == "tuxtla" else trips.trips_from(start))}
@@ -427,6 +453,15 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
 <meta http-equiv="refresh" content="0; url=../#{trip}"></head>
 <body><p><a href="../#{trip}">{title}</a></p></body></html>""")
 
+    @app.get(f"/{replay_day.PLACE}", include_in_schema=False)
+    @app.get(f"/{replay_day.PLACE}/{{moment}}", include_in_schema=False)
+    def past(moment: str = "cierre"):
+        if not relive or moment not in replay_day.MOMENTS:
+            raise HTTPException(404, "Esa página no existe.")
+        return RedirectResponse(f"/{replay_day.PLACE}/{moment}/")
+
+    for name in replay_day.MOMENTS if relive else ():
+        app.mount(f"/{replay_day.PLACE}/{name}", OnlyTrips(create_app(Store(":memory:"), "", name, background=False, use_telegram=False, trips=trips)))
     app.mount("/", Files(ready, directory=WEB), name="web")
     return app
 
@@ -447,7 +482,7 @@ def main():
     port, folder = args.port or int(hosted or 8000), Path(setting("TRAMO_DATA", str(ROOT)))
     # The replay keeps its own subscriptions and never touches the real notices.
     store = Store(folder / ("replay.db" if args.replay else "tramo.db"))
-    app = create_app(store, password, args.replay, use_telegram=not args.no_telegram)
+    app = create_app(store, password, args.replay, use_telegram=not args.no_telegram, relive=not args.replay and setting("TRAMO_RELIVE", "yes") != "no")
     print(f"Tramo: {address() or f'http://127.0.0.1:{port}'}  Editor: {address() or f'http://127.0.0.1:{port}'}/editor", flush=True)
     uvicorn.run(app, host="0.0.0.0" if hosted else "127.0.0.1", port=port, log_level="warning",
                 proxy_headers=bool(hosted), forwarded_allow_ips="*" if hosted else None, timeout_graceful_shutdown=5)

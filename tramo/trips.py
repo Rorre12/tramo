@@ -219,9 +219,14 @@ class Trips:
         return {"steps": steps, "km": round(metres / 1000), "minutes": round(minutes),
                 "toll_km": round(toll / 1000), "dirt_km": round(dirt / 1000), "line": line,
                 "stops": self._stops(place, towns, line, metres, minutes), "relief": resample(relief, RELIEF),
-                "mountains": self.mountains.beside(Road(line, metres)),
                 "floods": sorted(floods.values(), key=lambda f: f["km"]), "slides": sorted(slides, key=lambda s: s["km"]),
                 "parts": parts, "signal": self.coverage.gaps(steps, self.lengths)}
+
+    @lru_cache(maxsize=200)
+    def hills(self, place_id, steps):
+        """The mountains behind a way. Only for the page of a trip: they take as long as all the rest together."""
+        way = self.route(place_id, steps)
+        return self.mountains.beside(Road(way["line"], sum(self.sections[s.lstrip("-")]["metres"] for s in steps)))
 
     def _stops(self, place, towns, line, metres, minutes):
         """The towns that mark a way: the municipal seats and, in the gaps between them, the largest ones."""
@@ -288,7 +293,7 @@ class Trips:
         for steps in others:
             if self._shared(steps, usual) < REALLY_OTHER:
                 found.setdefault(steps, "other")
-        return [{**self.route(place_id, steps), "kind": kind, "name": name}
+        return [{**self.route(place_id, steps), "mountains": self.hills(place_id, steps), "kind": kind, "name": name}
                 for (steps, kind), name in zip(found.items(), self._named(place_id, tuple(found)))]
 
     @lru_cache(maxsize=5000)

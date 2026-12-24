@@ -1,5 +1,6 @@
 // A trip that goes with you: what is kept in the phone, and what happens to a notice while nobody can read a newer one.
 import { api, leavingFrom, startOf, when } from './common.js'
+import { t } from './words.js'
 
 /** Browsers only keep pages that came by a safe address (https, or this same computer). */
 export const canSave = isSecureContext && 'serviceWorker' in navigator && 'caches' in globalThis
@@ -34,7 +35,7 @@ export function createSaved(store) {
     },
   }
 }
-export const savedText = (at, now) => `Guardado ${when(at, now)}`
+export const savedText = (at, now) => t`Guardado ${when(at, now)}`
 
 const SEVERITY = ['none', 'open', 'caution', 'unconfirmed', 'one_lane', 'closed']
 /** Notices also expire without a connection. An expired closure is not an open road: it is a closure that nobody has

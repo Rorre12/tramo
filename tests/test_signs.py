@@ -1,9 +1,12 @@
 """What travellers and the traffic say of a closure, without changing what the authority said."""
+import sys
 import unittest
+from urllib.error import HTTPError
 
 from tests.test_app import NOW, TRIPS, FakeTelegram, StoppedClock, draft
 from tramo import signs, traffic
 from tramo.bot import Bot
+from tramo.config import ROOT
 from tramo.desk import Desk
 from tramo.notices import HOUR, board, check
 from tramo.readers import Readers
@@ -126,6 +129,35 @@ class Traffic(Case):
         readers.shut = Desk(self.store, TRIPS, self.clock).shut
         readers.check("traffic")
         self.assertIsNone(readers.state()["traffic"]["error"])
+
+
+class Connecting(unittest.TestCase):
+    """The key that somebody copies is tried on the real roads before it is kept."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import connect_traffic
+        self.script, self.some = connect_traffic, connect_traffic.points(TRIPS)
+
+    def test_it_asks_for_points_of_many_roads(self):
+        self.assertEqual(len(self.some), self.script.POINTS)
+        self.assertGreater(len({road for road, *_ in self.some}), 5)
+
+    def test_what_tomtom_does_not_know_is_told(self):
+        def ask(key, lon, lat):
+            if lat > 16.5:
+                raise HTTPError("https://x", 400, "Point too far from nearest existing segment.", None, None)
+            return flow(50, point=(lon, lat))
+        found = {kind for *_, kind in self.script.test("a" * 32, self.some, ask)}
+        self.assertEqual(found, {None, "moves"})
+
+    def test_a_wrong_key_is_not_kept(self):
+        def ask(*_):
+            raise HTTPError("https://x", 403, "Forbidden", None, None)
+        for key in ("https://developer.tomtom.com", "b" * 32):
+            with self.assertRaises(self.script.Refused):
+                self.script.test(key, self.some, ask)
 
 
 class OneVoiceLess(unittest.TestCase):

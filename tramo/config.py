@@ -38,6 +38,19 @@ class Clock:
         self.offset = moment.timestamp() - time.time()
 
 
+class Moment:
+    """An hour that does not go on."""
+
+    def __init__(self, moment):
+        self.jump_to(moment)
+
+    def now(self):
+        return self.time
+
+    def jump_to(self, moment):
+        self.time = moment.timestamp()
+
+
 def local(timestamp):
     return datetime.fromtimestamp(timestamp, CHIAPAS)
 

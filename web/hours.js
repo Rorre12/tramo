@@ -3,6 +3,7 @@ import { dateOf, dayWord, dot, el, hour, icon, midnight, shortHour } from './com
 import { buzz, calm, clamp, mix, scrubber, smooth, spring } from './motion.js'
 import { css, tones } from './sky.js'
 import { RAIN, isDark, strength, sunAt } from './way.js'
+import { t } from './words.js'
 
 const HOUR = 3600
 const HOURS = 24
@@ -37,22 +38,22 @@ export function createHours({ box, onmove, onhour, onrest }) {
   let way = null, now = 0, day = 0, first = 0, options = new Map(), held = 0, lately = 0
   const leave = drum(), arrive = drum()
   const marks = Array.from({ length: HOURS }, () => el('i', {}, el('u', {})))
-  const input = el('input', { type: 'range', min: 0, max: HOURS - 1, step: 1, value: 8, 'aria-label': 'Hora de salida' })
+  const input = el('input', { type: 'range', min: 0, max: HOURS - 1, step: 1, value: 8, 'aria-label': t`Hora de salida` })
   const thumb = el('span', { class: 'thumb' }, icon('left', 14), icon('right', 14)), bubble = el('span', { class: 'bubble' }, el('b', {}), el('span', {}))
   const best = el('span', { class: 'best' }, icon('sun', 15))
   const strip = el('div', { class: 'strip-sky' }, ...marks), bar = el('div', { class: 'bar' }, strip, best, thumb, bubble, input)
   const axis = el('div', { class: 'axis', 'aria-hidden': 'true' }, ...['12 a.m.', '6 a.m.', '12 p.m.', '6 p.m.'].map((t, i) => el('span', { style: `left:${(i * 6 + .5) / HOURS * 100}%` }, t)))
-  const days = el('div', { class: 'days', role: 'group', 'aria-label': 'Día' })
-  const earlier = el('button', { type: 'button', 'aria-label': 'Una hora antes', onclick: () => step(-1) }, icon('left', 20)), later = el('button', { type: 'button', 'aria-label': 'Una hora después', onclick: () => step(1) }, icon('right', 20))
+  const days = el('div', { class: 'days', role: 'group', 'aria-label': t`Día` })
+  const earlier = el('button', { type: 'button', 'aria-label': t`Una hora antes`, onclick: () => step(-1) }, icon('left', 20)), later = el('button', { type: 'button', 'aria-label': t`Una hora después`, onclick: () => step(1) }, icon('right', 20))
   const thread = el('span', { class: 'thread' })
   box.replaceChildren(
-    el('div', { class: 'clock' }, el('div', { 'aria-hidden': 'true' }, el('em', {}, 'Sales'), leave.node), thread, el('div', { 'aria-hidden': 'true' }, el('em', {}, 'Llegas'), arrive.node)),
+    el('div', { class: 'clock' }, el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Sales`), leave.node), thread, el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Llegas`), arrive.node)),
     bar, axis, el('div', { class: 'under' }, days, el('div', { class: 'steps' }, earlier, later)))
 
   const start = i => day + i * HOUR
   const leaving = h => Math.max(start(h), now)
   const trip = at => options.get(at)
-  const spoken = i => { const o = trip(start(i)); return `${dayWord(start(i), now)}, sales ${hour(leaving(i))} y llegas ${dot(hour(leaving(i) + way.minutes * 60))} ${rainWords(o)}` }
+  const spoken = i => { const o = trip(start(i)); return t`${dayWord(start(i), now)}, sales ${hour(leaving(i))} y llegas ${dot(hour(leaving(i) + way.minutes * 60))} ${rainWords(o)}` }
 
   let size = 0
   new ResizeObserver(() => { size = bar.clientWidth; draw(at.hour) }).observe(bar)
@@ -69,7 +70,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
   }
   function words(i) {
     const o = trip(start(i)), level = o ? strength(o.rain_mm) : 0
-    bubble.firstChild.textContent = shortHour(leaving(i)); bubble.lastChild.textContent = o ? RAIN[level] : 'Sin pronóstico'
+    bubble.firstChild.textContent = shortHour(leaving(i)); bubble.lastChild.textContent = o ? RAIN[level] : t`Sin pronóstico`
     bubble.dataset.level = level
     marks.forEach((m, k) => m.classList.toggle('on', k === i))
   }
@@ -106,7 +107,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
     if (i < first && day > midnight(now)) { day -= 86400; fill(HOURS - 1) } else if (i >= HOURS) { if (day + 86400 < midnight(now) + 3 * 86400) { day += 86400; fill(0) } else return } else if (i >= first) return at.go(i, .3)
     const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n))
   }
-  function rainWords(o) { return !o ? 'Sin pronóstico para esa hora.' : o.worst ? `${RAIN[strength(o.rain_mm)]} en ${o.worst}.` : 'Sin lluvia pronosticada en el camino.' }
+  function rainWords(o) { return !o ? t`Sin pronóstico para esa hora.` : o.worst ? t`${RAIN[strength(o.rain_mm)]} en ${o.worst}.` : t`Sin lluvia pronosticada en el camino.` }
 
   return {
     /** wanted: the departure hour (seconds) that was chosen, or null to choose one. warned: the days with a notice of strong rain. */
@@ -119,7 +120,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
       }
       day = clamp(midnight(wanted), today, today + 2 * 86400)
       days.replaceChildren(...[0, 1, 2].map(i => today + i * 86400).map(d => el('button', { type: 'button', 'data-day': d, 'aria-pressed': 'false',
-        onclick: () => { if (d === day) return; day = d; fill(at.hour); const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n)) } }, dayWord(d, now), warned.includes(dateOf(d)) && [icon('front', 15), el('span', { class: 'sr' }, ', con aviso de lluvias del SMN')])))
+        onclick: () => { if (d === day) return; day = d; fill(at.hour); const n = Math.round(at.hour); onhour(start(n), leaving(n)); onrest(start(n), leaving(n)) } }, dayWord(d, now), warned.includes(dateOf(d)) && [icon('front', 15), el('span', { class: 'sr' }, t`, con aviso de lluvias del SMN`)])))
       fill((wanted - day) / HOUR)
       size = bar.clientWidth; draw(at.hour)
       const n = Math.round(at.hour)

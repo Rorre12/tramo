@@ -26,6 +26,11 @@ export function drawCar(pen, { x, y, angle, wheels }, scale, dark) {
     beam.addColorStop(0, `rgb(255 240 190 / ${.62 * dark})`); beam.addColorStop(1, 'rgb(255 240 190 / 0)')
     pen.fillStyle = beam; pen.beginPath(); pen.moveTo(1.5, .1); pen.lineTo(6.4, .75); pen.lineTo(6.4, -1.5); pen.lineTo(1.5, -.18); pen.fill()
   }
+  // What travels on the roof: a box, a sack and a rolled mat, tied to the rack
+  pen.fillStyle = '#c98f4b'; pen.fillRect(-1.16, .9, .62, .34); pen.fillStyle = '#a8702f'; pen.fillRect(-.9, .9, .09, .34)
+  pen.fillStyle = '#efe3c8'; pen.beginPath(); pen.ellipse(-.14, 1.04, .36, .19, 0, 0, 7); pen.fill()
+  pen.fillStyle = '#2b7ab0'; pen.beginPath(); pen.arc(.44, 1.02, .15, 0, 7); pen.fill(); pen.fillStyle = '#8fc4e4'; pen.beginPath(); pen.arc(.44, 1.02, .06, 0, 7); pen.fill()
+  pen.fillStyle = '#0c2220'; pen.fillRect(-1.3, .84, 2.02, .07); for (const post of [-1.2, -.3, .6]) pen.fillRect(post, .76, .07, .1)
   path(pen, HULL, .2)
   pen.fillStyle = '#fff'; pen.fill()
   pen.save(); pen.clip()

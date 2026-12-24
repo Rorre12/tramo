@@ -1,5 +1,6 @@
 // A way to a place, measured in kilometres from its start, and what is found along it: heights, towns, sun and rain.
 import { clamp, mix, smooth } from './motion.js'
+import { t as say } from './words.js'
 
 const RAD = Math.PI / 180
 const HOUR = 3600
@@ -34,6 +35,9 @@ export function between(rows, x, key = 0, value = 1) {
 export const heightAt = (way, km) => between(way.relief, km)
 export const minuteAt = (way, km) => between(way.stops, km, 'km', 'minutes')
 export const nearest = (way, km) => way.stops.reduce((a, b) => Math.abs(b.km - km) < Math.abs(a.km - km) ? b : a)
+
+/** The kilometre where you are after some minutes. */
+export const kmAfter = (way, minutes) => between(way.stops, minutes, 'minutes', 'km')
 
 export function pointAt(way, km) {
   let low = 0, high = way.at.length - 1
@@ -112,7 +116,23 @@ export function risks(way, leaving) {
 
 /** The World Meteorological Organization calls it heavy from 10 mm in an hour and moderate from 2.5. */
 export const strength = mm => mm >= 10 ? 3 : mm >= 2.5 ? 2 : mm > 0 ? 1 : 0
-export const RAIN = ['Sin lluvia', 'Lluvia ligera', 'Lluvia moderada', 'Lluvia fuerte']
+export const RAIN = [say`Sin lluvia`, say`Lluvia ligera`, say`Lluvia moderada`, say`Lluvia fuerte`]
+
+/** What a way is like at an hour of departure: its highest point, its longest way down, its coldest and hottest towns
+    and where the sun sets or rises on whoever drives it. */
+export function nature(way, leaving) {
+  const felt = passing(way, leaving).filter(s => s.air?.temp != null).sort((a, b) => a.air.temp - b.air.temp)
+  let high = way.relief[0], down = { from: high, to: high }
+  for (const here of way.relief) {
+    if (here[1] > high[1]) high = here
+    if (high[1] - here[1] > down.from[1] - down.to[1]) down = { from: high, to: here }
+  }
+  const bright = minutes => !isDark(leaving + minutes * 60), first = bright(0)
+  let turn = null
+  for (let m = 1; m <= way.minutes && !turn; m++) if (bright(m) !== first) turn = { sets: first, at: leaving + m * 60, near: nearest(way, kmAfter(way, m)) }
+  return { top: { height: way.top[1], near: nearest(way, way.top[0]) }, down: { fall: down.from[1] - down.to[1], long: down.to[0] - down.from[0], from: nearest(way, down.from[0]), to: nearest(way, down.to[0]) },
+    cold: felt[0] ?? null, hot: felt.at(-1) ?? null, turn, dark: !first && !turn }
+}
 
 // ---- Sun and moon
 

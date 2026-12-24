@@ -13,7 +13,6 @@ from pathlib import Path
 from fastapi import Request, Response
 from fastapi.staticfiles import StaticFiles
 
-MOST = 500  # answers kept: the trips between any two places are thousands, and almost nobody asks for most of them
 TEXTS = {".webmanifest", ".js", ".mjs", ".css", ".html", ".svg", ".json", ".txt"}
 
 
@@ -25,8 +24,9 @@ class Ready:
     """The last answer of each name. `version` is everything that the answer depends on: while it does not
     change nobody computes it again, and whoever already has it receives a 304 without content."""
 
-    def __init__(self):
-        self._kept, self._lock = {}, threading.Lock()
+    def __init__(self, most=500):
+        """most: how many answers are kept. The trips between any two places are thousands, and almost nobody asks for most of them."""
+        self.most, self._kept, self._lock = most, {}, threading.Lock()
 
     def answer(self, request, name, version, write, kind="application/json", **headers):
         kept = self._kept.get(name)
@@ -38,7 +38,7 @@ class Ready:
                     body = body if isinstance(body, bytes) else written(body)
                     self._kept.pop(name, None)
                     kept = self._kept[name] = version, f'W/"{hashlib.sha256(body).hexdigest()[:24]}"', gzip.compress(body, 6)
-                    while len(self._kept) > MOST:
+                    while len(self._kept) > self.most:
                         self._kept.pop(next(iter(self._kept)))
         _, tag, packed = kept
         headers = {"ETag": tag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding", **headers}

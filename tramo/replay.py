@@ -1,7 +1,7 @@
 """Replay of the real closure of 8 December 2026 on highway 195.
 
-The two posts by Civil Protection wait in the editor's inbox at the hour they
-came out. The texts are summaries; the links go to the original posts. The cold
+With `--replay` the two posts by Civil Protection wait in the editor's inbox at the hour they
+came out. On the public page the day is told in three moments that stand still. The texts are summaries; the links go to the original posts. The cold
 front notices are quoted from the PDFs that the weather service still serves.
 """
 from datetime import datetime
@@ -14,6 +14,8 @@ def at(hour, minute):
 
 
 START = at(8, 25)
+PLACE = "8-de-diciembre"  # its address inside the page
+MOMENTS = {"antes": at(8, 0), "cierre": at(8, 30), "un-carril": at(20, 30)}
 ROAD = "federal-195-villahermosa-escopetazo"
 POSTS = [
     (at(8, 20), "https://www.facebook.com/share/p/1E32uzHgjJ/", "Cierre total en la federal 195",
@@ -48,6 +50,16 @@ def load(store, clock):
     for when, url, title, text, suggestion in POSTS:
         if when.timestamp() <= clock.now():
             store.add_draft(url, "pc", url, title, text, when.timestamp(), suggestion)
+
+
+def publish(desk, clock):
+    """What was known at that hour, already published."""
+    now, case = clock.now(), None
+    for when, url, _, text, suggestion in POSTS:
+        if when.timestamp() <= now:
+            clock.jump_to(when)
+            case = desk.publish({"km_to": None, **suggestion, "text": text, "source": "pc", "url": url, "published_at": when.timestamp(), "event": case})["event"]
+    clock.jump_to(datetime.fromtimestamp(now, CHIAPAS))
 
 
 def advance(store, clock):

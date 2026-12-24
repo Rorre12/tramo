@@ -1,9 +1,10 @@
 // A trip to pass on: a picture that says what happened, who says it and until when, and a code to see it live.
 // It never says "open" nor "no notices": a picture goes from chat to chat for days, and that would grow old badly.
-import { STATE, dot, duration, hour, number, startName, when } from './common.js'
+import { STATE, dot, duration, hour, number, shortDay, startName, when } from './common.js'
 import { qr, squares } from './qr.js'
 import { css, tones } from './sky.js'
 import { sunAt } from './way.js'
+import { heard, t } from './words.js'
 
 const W = 1080, H = 1350, SIDE = 72
 const FONT = 'Gabarito, system-ui, sans-serif'
@@ -16,12 +17,12 @@ export const isLocal = address => /^https?:\/\/(localhost|127\.|10\.|192\.168\.|
 /** What the message says. Without a notice it only invites to look. */
 export function shareText({ board, trip, event }) {
   const link = addressOf(board, trip)
-  if (!event) return `De ${startName(trip)} a ${trip.name}: míralo antes de salir. ${link}`
-  const until = `${event.expired ? 'El aviso venció' : 'Vale hasta'} ${dot(when(event.expires_at, board.now))}`
-  return `${STATE[event.state]}: ${event.where}. Lo dice ${event.source}, ${dot(when(event.published_at, board.now))} ${until} Míralo al momento: ${link}`
+  if (!event) return t`De ${startName(trip)} a ${trip.name}: míralo antes de salir. ${link}`
+  const end = dot(when(event.expires_at, board.now)), until = event.expired ? t`El aviso venció ${end}` : t`Vale hasta ${end}`
+  return t`${STATE[event.state]}: ${heard(event.where)}. Lo dice ${heard(event.source)}, ${dot(when(event.published_at, board.now))} ${until} Míralo al momento: ${link}`
 }
 export const leavingText = ({ board, trip, way, leaving }) =>
-  `Salgo de ${startName(trip)} a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
+  t`Salgo de ${startName(trip)} a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
 
 /** Text in lines that fit. The last one ends with dots if there is more. */
 function lines(pen, text, wide, most) {
@@ -54,7 +55,7 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
   const shade = pen.createLinearGradient(0, 0, 0, foot); shade.addColorStop(0, '#06211fd9'); shade.addColorStop(event ? .8 : .45, '#06211fb3'); shade.addColorStop(1, '#06211f00')
   pen.fillStyle = shade; pen.fillRect(0, 0, W, foot)
 
-  let y = write(`De ${startName(trip)} a`, SIDE, 70, 44, 500, '#ffffffe0')
+  let y = write(t`De ${startName(trip)} a`, SIDE, 70, 44, 500, '#ffffffe0')
   let size = 116; pen.font = `700 ${size}px ${FONT}`
   while (pen.measureText(trip.name).width > W - SIDE * 2 && size > 62) pen.font = `700 ${size -= 4}px ${FONT}`
   y = write(trip.name, SIDE, y - 4, size, 700) + 26
@@ -64,24 +65,24 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
     const wide = Math.min(W - SIDE * 2, pen.measureText(words).width + 76)
     pen.fillStyle = paper; pen.beginPath(); pen.roundRect(SIDE, y, wide, 104, 52); pen.fill()
     write(words, SIDE + 38, y + 20, 58, 700, ink, { wide }); y += 134
-    y = write(event.where, SIDE, y, 46, 700, '#fff', { most: 2 }) + 8
-    y = write(event.text, SIDE, y, 38, 500, '#fff', { most: 3, gap: 1.28 }) + 16
+    y = write(heard(event.where), SIDE, y, 46, 700, '#fff', { most: 2 }) + 8
+    y = write(heard(event.text), SIDE, y, 38, 500, '#fff', { most: 3, gap: 1.28 }) + 16
     const other = trip.ways.find(w => w.kind === 'detour'), far = event.reach?.paved.places
-    if (other && y < 730) y = write(`Hay otro camino en el mapa: ${other.name[0].toLowerCase() + other.name.slice(1)}, ${duration(other.minutes)}. No sabemos cómo está hoy.`, SIDE, y, 38, 500, '#ffd584', { most: 2, gap: 1.28 }) + 8
-    if (far && y < 790) y = write(far === 1 ? 'Una localidad queda más lejos de todo.' : `${number(far)} localidades quedan más lejos de todo.`, SIDE, y, 38, 500, '#ffd584') + 8
-    write(`Lo dice ${event.source}, ${when(event.published_at, board.now)}`, SIDE, Math.max(y + 6, 850), 36, 500)
-    write(`${event.expired ? 'Venció' : 'Vale hasta'} ${dot(when(event.expires_at, board.now))}`, SIDE, Math.max(y + 54, 900), 56, 700)
+    if (other && y < 730) y = write(t`Hay otro camino en el mapa: ${heard(other.name)[0].toLowerCase() + heard(other.name).slice(1)}, ${duration(other.minutes)}. No sabemos cómo está hoy.`, SIDE, y, 38, 500, '#ffd584', { most: 2, gap: 1.28 }) + 8
+    if (far && y < 790) y = write(far === 1 ? t`Una localidad queda más lejos de todo.` : t`${number(far)} localidades quedan más lejos de todo.`, SIDE, y, 38, 500, '#ffd584') + 8
+    write(t`Lo dice ${heard(event.source)}, ${when(event.published_at, board.now)}`, SIDE, Math.max(y + 6, 850), 36, 500)
+    write(event.expired ? t`Venció ${dot(when(event.expires_at, board.now))}` : t`Vale hasta ${dot(when(event.expires_at, board.now))}`, SIDE, Math.max(y + 54, 900), 56, 700)
   } else {
-    y = write('Míralo antes de salir', SIDE, y, 62, 700, '#ffd584')
-    write('Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos.', SIDE, y + 14, 42, 500, '#fff', { most: 3, gap: 1.3 })
+    y = write(t`Míralo antes de salir`, SIDE, y, 62, 700, '#ffd584')
+    write(t`Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos.`, SIDE, y + 14, 42, 500, '#fff', { most: 3, gap: 1.3 })
   }
   // The code, on white so that any camera reads it
   pen.fillStyle = '#fff'; pen.fillRect(0, foot, W, H - foot)
   const grid = qr(link), side = 252, step = side / grid.length
   pen.save(); pen.translate(SIDE, foot + (H - foot - side) / 2); pen.scale(step, step); pen.fillStyle = '#10302f'; pen.fill(new Path2D(squares(grid))); pen.restore()
   const x = SIDE + side + 52, wide = W - x - SIDE
-  y = write('Míralo al momento', x, foot + 52, 50, 700, '#10302f', { wide })
-  y = write('Apunta la cámara al código. Esta imagen no se actualiza.', x, y + 6, 34, 500, '#48625f', { wide, most: 2, gap: 1.26 })
-  write(`Tramo. No es un sitio oficial. Imagen del ${dot(new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', day: 'numeric', month: 'short' }).format(board.now * 1000) + ', ' + hour(board.now))}`, x, y + 14, 28, 500, '#48625f', { wide, most: 2 })
+  y = write(t`Míralo al momento`, x, foot + 52, 50, 700, '#10302f', { wide })
+  y = write(t`Apunta la cámara al código. Esta imagen no se actualiza.`, x, y + 6, 34, 500, '#48625f', { wide, most: 2, gap: 1.26 })
+  write(t`Tramo. No es un sitio oficial. Imagen del ${dot(`${shortDay(board.now)}, ${hour(board.now)}`)}`, x, y + 14, 28, 500, '#48625f', { wide, most: 2 })
   return new Promise((done, failed) => canvas.toBlob(blob => blob ? done(blob) : failed(new Error('no picture')), 'image/png'))
 }

@@ -321,7 +321,7 @@ export function createScene({ canvas, over, onsky = () => {}, onplace = () => {}
 
   return {
     setWay, setHour, resize, sink, touch, wake, here, show, cam, look, veil, during,
-    get way() { return way }, get km() { return km }, get moving() { return Boolean(moving) }, get size() { return { W, H, bottom, narrow } }, get sun() { return sun }, get frame() { return heavy },
+    get way() { return way }, get km() { return km }, get moving() { return Boolean(moving) }, get size() { return { W, H, bottom, narrow } }, get sun() { return sun }, get frame() { return heavy }, get wettest() { return wet.reduce((most, v, j) => uOf(j, TINTS) > -.05 && uOf(j, TINTS) < 1.05 ? Math.max(most, v) : most, 0) }, get skyline() { return skyline() }, get asleep() { return resting(performance.now()) },
     get skyAt() { return (x, row) => { const j = clamp(Math.floor(place(uAt(x)) * TINTS), 0, TINTS - 1), i = (row * TINTS + j) * 4; return [tint[i], tint[i + 1], tint[i + 2]] } },
     xOf: k => xOf(k / way.long), yOf: k => floor(xOf(k / way.long)), kmAt: x => clamp(uAt(x), 0, 1) * way.long, floor, crest,
     /** The van goes to a kilometre by the road. */

@@ -1,8 +1,8 @@
 // What keeps Tramo working without a connection. It is only installed when somebody asks to take a trip along.
 // The network always goes first: a notice from this morning is never shown if there is a newer one to be had.
 const NAME = 'tramo:' + registration.scope, FONTS = /^https:\/\/fonts\.(googleapis|gstatic)\.com$/
-const FILES = ['./', 'style.css', 'icon.svg', 'manifest.webmanifest', 'app.js', 'car.js', 'common.js', 'far.js', 'hours.js', 'labels.js', 'land.js', 'motion.js', 'passage.js', 'places.js', 'qr.js',
-  'rain.js', 'ride.js', 'saved.js', 'scene.js', 'search.js', 'share.js', 'signal.js', 'sky.js', 'way.js', 'vendor/planck/planck.mjs']
+const FILES = ['./', 'style.css', 'icon.svg', 'manifest.webmanifest', 'app.js', 'car.js', 'common.js', 'en.js', 'far.js', 'herons.js', 'hours.js', 'labels.js', 'land.js', 'motion.js', 'passage.js', 'places.js', 'qr.js',
+  'rain.js', 'ride.js', 'saved.js', 'scene.js', 'search.js', 'settings.js', 'share.js', 'signal.js', 'sky.js', 'theme.js', 'way.js', 'words.js', 'vendor/planck/planck.mjs']
 const KEPT = /^(|api\/(board|places|rain|trips\/[a-z0-9-]+)|[\w-]+\.(js|css|svg|webmanifest)|vendor\/planck\/[\w.]+)$/ // the panel, the map and everything else pass by
 const PATIENCE = 6000 // on the road a request can hang forever: after this, what was kept
 

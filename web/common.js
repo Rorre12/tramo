@@ -1,4 +1,5 @@
 // Shared by the page and the editor panel: icons, words, hours and how to ask the server.
+import { english, t } from './words.js'
 
 const ICONS = { // Lucide, ISC licence
   closed: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
@@ -24,7 +25,7 @@ const ICONS = { // Lucide, ISC licence
   bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
   play: '<path d="M6 4.500v15a1 1 0 0 0 1.520.85l12.300-7.500a1 1 0 0 0 0-1.700L7.520 3.650A1 1 0 0 0 6 4.500Z"/>',
   stop: '<rect width="14" height="14" x="5" y="5" rx="2"/>',
-  start: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8.5"/>', back: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+  start: '<circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="8.5"/>', turn: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   peak: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
@@ -37,6 +38,9 @@ const ICONS = { // Lucide, ISC licence
   keep: '<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>',
   sign: '<path d="M12 13v8"/><path d="M12 3v3"/><path d="M18 6a2 2 0 0 1 1.387.56l2.307 2.220a1 1 0 0 1 0 1.440l-2.307 2.220A2 2 0 0 1 18 13H6a2 2 0 0 1-1.387-.56l-2.306-2.220a1 1 0 0 1 0-1.440l2.306-2.220A2 2 0 0 1 6 6z"/>',
   no_way: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.500c.4 0 .9-.1 1.300-.2"/><path d="M5.200 5.200A3.500 3.530 0 0 0 6.500 12H12"/><path d="m2 2 20 20"/><path d="M21 15.300a3.500 3.500 0 0 0-3.300-3.300"/><path d="M15 5h-4.300"/><circle cx="18" cy="5" r="3"/>',
+  language: '<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>',
+  flag: '<path d="M4 22V4"/><path d="M4 4h13l-2.500 4.500L17 13H4"/>',
+  rewind: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
   satellite: '<path d="m13.500 6.500-3.148-3.148a1.205 1.205 0 0 0-1.704 0L6.352 5.648a1.205 1.205 0 0 0 0 1.704L9.500 10.500"/><path d="M16.500 7.500 19 5"/><path d="m17.500 10.500 3.148 3.148a1.205 1.205 0 0 1 0 1.704l-2.296 2.296a1.205 1.205 0 0 1-1.704 0L13.500 14.500"/><path d="M9 21a6 6 0 0 0-6-6"/><path d="M9.352 10.648a1.205 1.205 0 0 0 0 1.704l2.296 2.296a1.205 1.205 0 0 0 1.704 0l4.296-4.296a1.205 1.205 0 0 0 0-1.704l-2.296-2.296a1.205 1.205 0 0 0-1.704 0z"/>',
   signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/><path d="M17 20V8"/><path d="M22 4v16"/>',
@@ -47,8 +51,8 @@ const ICONS = { // Lucide, ISC licence
 }
 
 export const STATE = {
-  closed: 'Cierre total', one_lane: 'Paso en un carril', caution: 'Precaución',
-  unconfirmed: 'Aviso vencido, sin confirmar', open: 'Reabierta', none: 'Sin avisos',
+  closed: t`Cierre total`, one_lane: t`Paso en un carril`, caution: t`Precaución`,
+  unconfirmed: t`Aviso vencido, sin confirmar`, open: t`Reabierta`, none: t`Sin avisos`,
 }
 
 const SVG = 'http://www.w3.org/2000/svg'
@@ -83,7 +87,6 @@ export function el(tag, attributes = {}, ...children) {
 export const put = (node, ...children) => node.replaceChildren(...children.flat().filter(child => child != null && child !== false))
 export const link = (url, ...text) => el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, ...text)
 
-/** The address is relative: the same page also works inside a folder. */
 /** A trip that does not leave from Tuxtla says it in its name: 'tapachula--comitan'. */
 export const startOf = id => id.includes('--') ? id.split('--')[0] : 'tuxtla'
 export const leavingFrom = start => start === 'tuxtla' ? '' : '?from=' + start
@@ -91,13 +94,14 @@ export const startName = trip => trip.from?.name ?? 'Tuxtla' // a trip that was 
 /** The same trip, the other way round. */
 export const wayBack = id => { const [a, b] = id.includes('--') ? id.split('--') : ['tuxtla', id]; return b === 'tuxtla' ? a : `${b}--${a}` }
 
+/** The address is relative: the same page also works inside a folder. */
 export async function api(path, body) {
   const response = await fetch('api' + path, body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const detail = typeof data.detail === 'string' ? data.detail : 'Revisa los datos del formulario.'
+    const detail = typeof data.detail === 'string' ? data.detail : t`Revisa los datos del formulario.`
     throw Object.assign(new Error(detail), { status: response.status })
   }
   if (response.headers.get('X-Tramo-Saved')) data.saved = true // it comes from the phone and not from the server
@@ -106,15 +110,15 @@ export async function api(path, body) {
 
 const ZONE = { timeZone: 'America/Mexico_City' }
 const clock = new Intl.DateTimeFormat('es-MX', { ...ZONE, hour: 'numeric', minute: '2-digit', hour12: true })
-const day = new Intl.DateTimeFormat('es-MX', { ...ZONE, day: 'numeric', month: 'short' })
-const weekday = new Intl.DateTimeFormat('es-MX', { ...ZONE, weekday: 'long', day: 'numeric' })
-const word = new Intl.DateTimeFormat('es-MX', { ...ZONE, weekday: 'long' })
+const LOCALE = english ? 'en-US' : 'es-MX' // the hours are written the same in both: 8:20 a.m.
+const day = new Intl.DateTimeFormat(LOCALE, { ...ZONE, day: 'numeric', month: 'short' })
+const word = new Intl.DateTimeFormat(LOCALE, { ...ZONE, weekday: 'long' })
 
+/** '8 dic' */
+export const shortDay = seconds => day.format(new Date(seconds * 1000))
 /** 'hoy, 8:20 a.m.' or '8 dic, 8:20 a.m.' */
 export function when(seconds, now) {
-  const date = new Date(seconds * 1000)
-  const same = day.format(date) === day.format(new Date(now * 1000))
-  return `${same ? 'hoy' : day.format(date)}, ${hour(seconds)}`
+  return `${shortDay(seconds) === shortDay(now) ? t`hoy` : shortDay(seconds)}, ${hour(seconds)}`
 }
 
 /** '8:00 a.m.' */
@@ -123,7 +127,7 @@ export const hour = seconds => clock.format(new Date(seconds * 1000)).replace(/\
 export const shortHour = seconds => hour(seconds).replace(':00', '')
 
 /** '2026-12-24' -> 'jueves 24' */
-export const dayName = date => weekday.format(new Date(date + 'T12:00:00-06:00')).replace(',', '')
+export const dayName = date => `${word.format(new Date(date + 'T12:00:00-06:00'))} ${+date.slice(8)}`
 /** The day in Chiapas: '2026-12-24' */
 export const dateOf = seconds => new Date((seconds - 21600) * 1000).toISOString().slice(0, 10)
 /** The hour as it travels in a link: '202612240600' */
@@ -133,20 +137,26 @@ export const midnight = seconds => Math.floor((seconds - 21600) / 86400) * 86400
 /** 'Hoy', 'Mañana' or 'Jueves' */
 export function dayWord(seconds, now) {
   const days = Math.round((midnight(seconds) - midnight(now)) / 86400)
-  if (days < 2) return ['Hoy', 'Mañana'][days] ?? 'Ayer'
+  if (days < 2) return [t`Hoy`, t`Mañana`][days] ?? t`Ayer`
   const text = word.format(new Date(seconds * 1000))
   return text[0].toUpperCase() + text.slice(1)
 }
 
+const NEAR = /^(hoy|mañana|ayer|today|tomorrow|yesterday)$/i
+/** That day in the middle of a sentence: 'hoy', 'jueves'. English keeps the capital of its days. */
+export const inside = day => english && !NEAR.test(day) ? day : day.toLowerCase()
+/** And when something happens on it: 'hoy', 'el jueves' */
+export const onDay = day => NEAR.test(day) ? day.toLowerCase() : t`el ${inside(day)}`
+
 export function ago(seconds, now) {
   const minutes = Math.max(0, Math.round((now - seconds) / 60))
-  if (minutes < 1) return 'hace un momento'
-  if (minutes < 60) return `hace ${minutes} min`
+  if (minutes < 1) return t`hace un momento`
+  if (minutes < 60) return t`hace ${minutes} min`
   const hours = Math.round(minutes / 60)
-  return hours < 48 ? `hace ${hours} h` : `hace ${Math.round(hours / 24)} días`
+  return hours < 48 ? t`hace ${hours} h` : t`hace ${Math.round(hours / 24)} días`
 }
 export const duration = m => m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`
 /** Closes a sentence. "4:49 a.m." already ends in a full stop. */
 export const dot = text => text.endsWith('.') ? text : text + '.'
 export const number = n => Math.round(n).toLocaleString('es-MX')
-export const people = n => n === 1 ? '1 persona' : `${number(n)} personas`
+export const people = n => n === 1 ? t`1 persona` : t`${number(n)} personas`

@@ -100,7 +100,7 @@ class TripData(unittest.TestCase):
 
     def test_the_mountains_beside_the_road(self):
         # The way to San Cristóbal leaves the Tzontehuitz range, over 2,500 m, on its left.
-        near, middle, far = TRIPS.usual("san-cristobal")["mountains"]["bands"]
+        near, middle, far = TRIPS.options("san-cristobal")[0]["mountains"]["bands"]
         self.assertEqual((len(near), len(middle), len(far)), (64, 64, 64))
         self.assertGreater(max(near + middle), 2300)
         self.assertEqual(TRIPS.mountains.top(-60, 10), 0)  # outside of the grid
