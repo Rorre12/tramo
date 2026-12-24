@@ -255,6 +255,9 @@ def verdict(voices, now, world, known=None, place=None):
     An event is published by itself with two voices if one of them is an authority or quotes it by its name, and with
     three if nobody does, and two of them have to agree on the place. To say that a road is open again takes one more, because to be wrong there puts someone on a
     road that is closed. `known` is what is already published: {"status", "at"}. Only newer voices can change it.
+
+    With too few voices a person is asked, if one of them quotes an authority or if they tell a closure and where it is.
+    On 8 December the first outlet spoke 23 minutes after Civil Protection and quoted nobody; the second, hours later.
     """
     said = [g for g in independent(latest([v for v in voices if now - v["at"] <= WINDOW]))]
     if known:
@@ -280,7 +283,7 @@ def verdict(voices, now, world, known=None, place=None):
     if now - newest > FRESH:
         return {**result, "do": "wait", "why": "old"}
     if len(mine) < need:
-        return {**result, "do": "ask" if named and status != "caution" else "wait", "why": "few"}
+        return {**result, "do": "ask" if (named or place) and status != "caution" else "wait", "why": "few"}
     if status == "caution" and not sure:
         return {**result, "do": "wait", "why": "one place" if place else "no exact place"}  # not worth a question
     if any(says[s] for s in says if s != status):

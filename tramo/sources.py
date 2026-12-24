@@ -5,11 +5,13 @@ only becomes a notice after the editor confirms the road section and its status.
 
 Run `python -m tramo.sources` to try them live.
 """
+import gzip
 import html
 import json
 import re
 import zlib
 from datetime import datetime
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from tramo.config import CHIAPAS, spoken_time
@@ -51,6 +53,21 @@ class SourceChanged(Exception):
 def fetch(url):
     with urlopen(Request(url, headers={"User-Agent": USER_AGENT}), timeout=30) as response:
         return response.read()
+
+
+def fetch_new(url, mark=None):
+    """(what the page says, its mark), or (None, mark) if it says that nothing changed since that mark."""
+    tag, day = mark or (None, None)
+    headers = {"User-Agent": USER_AGENT, "Accept-Encoding": "gzip", **({"If-None-Match": tag} if tag else {}), **({"If-Modified-Since": day} if day else {})}
+    try:
+        with urlopen(Request(url, headers=headers), timeout=15) as response:
+            raw, told = response.read(), response.headers
+    except HTTPError as error:
+        if error.code == 304:
+            error.close()
+            return None, mark
+        raise
+    return gzip.decompress(raw) if told.get("Content-Encoding") == "gzip" else raw, (told.get("ETag"), told.get("Last-Modified"))
 
 
 def plain(fragment):

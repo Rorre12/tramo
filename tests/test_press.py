@@ -2,19 +2,25 @@
 
 The sentences are made up: they have the shape of the real ones, and not their words.
 """
+import gzip
+import json
+import threading
 import unittest
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.error import HTTPError
 
 from fastapi.testclient import TestClient
 
 from tests.test_app import FACEBOOK, HOUR, NOW, ROAD, TRIPS, FakeTelegram, StoppedClock, draft
-from tramo import claims, press, same
+from tramo import claims, press, same, sources
 from tramo.bot import Bot
 from tramo.config import CHIAPAS
 from tramo.desk import Desk
 from tramo.newsroom import INVITE_LASTS, Newsroom
 from tramo.notices import board
 from tramo.press import OUTLETS, Press, marks
+from tramo.readers import Readers
 from tramo.server import create_app
 from tramo.sources import SourceChanged
 from tramo.store import Store
@@ -73,11 +79,27 @@ class Reading(unittest.TestCase):
 
         def fetch(url):
             asked.append(url)
-            return b"User-agent: *\nDisallow: /feed/" if url.endswith("robots.txt") else b""
+            return b"User-agent: *\nDisallow: /" if url.endswith("robots.txt") else b""
 
         with self.assertRaises(PermissionError):
             Press(TRIPS, fetch, lambda seconds: None).read("diario", NOW)
         self.assertEqual(asked, ["https://diariodechiapas.com/robots.txt"])
+
+    def test_a_stumble_of_robots_txt_is_not_a_no_for_the_whole_day(self):
+        code = 500
+
+        def fetch(url):
+            if code:
+                raise HTTPError(url, code, "", {}, None)
+            return b""
+
+        reader, url = Press(TRIPS, fetch, lambda seconds: None), OUTLETS["orbe"].url
+        with self.assertRaises(HTTPError):
+            reader.allowed(url, NOW)
+        code = None
+        self.assertTrue(reader.allowed(url, NOW + 120))
+        code = 403
+        self.assertFalse(reader.allowed(OUTLETS["alerta"].url, NOW))
 
     def test_one_outlet_that_fails_does_not_stop_the_rest(self):
         item = f"<item><title>Cierre en la 195</title><link>https://x.mx/1</link><pubDate>Tue, 08 Dec 2026 14:00:00 +0000</pubDate><description>{CLOSED}</description></item>"
@@ -93,6 +115,100 @@ class Reading(unittest.TestCase):
         self.assertNotIn("text", found["claims"][0])  # the words of the outlet are not kept
         self.assertEqual({key for key, answer in reader.answers.items() if not answer["error"]}, {"alerta"})
         self.assertEqual(reader.read_all(NOW, lambda key: True), [])
+
+    def test_who_does_not_answer_is_asked_less_and_less(self):
+        asked = []
+
+        def fetch(url):
+            if "diariodechiapas" in url:
+                asked.append(minute)
+            raise OSError("down")
+
+        reader = Press(TRIPS, fetch, lambda seconds: None)
+        for minute in range(0, 40, 2):
+            reader.read_all(NOW + minute * 60)
+        self.assertEqual(asked, [0, 2, 6, 14, 30])
+
+    def test_a_wordpress_says_its_last_articles_with_their_whole_text(self):
+        post = {"link": "https://alertachiapas.com/1", "date_gmt": "2026-12-08T14:00:00"}
+        old = {"link": "https://alertachiapas.com/0", "date_gmt": "2026-11-08T14:00:00"}  # it was never kept: it is not new either
+        whole = {**post, "title": {"rendered": "Cierre en la 195"}, "content": {"rendered": f"<p>{CLOSED}</p><p>{'Se recomienda manejar con cuidado. ' * 5}</p>"}}
+        asked, broken = [], False
+
+        def fetch(url):
+            asked.append(url.rsplit("/", 1)[1])
+            if url.endswith("robots.txt"):
+                return b""
+            if "wp-json" in url:
+                return b"<html>" if broken else json.dumps([whole, old] if "content" in url else [post, old]).encode()
+            return (f"<item><title>Cierre</title><link>https://alertachiapas.com/1</link><pubDate>Tue, 08 Dec 2026 14:00:00 +0000</pubDate>"
+                    f"<description>{CLOSED * 6}</description></item>").encode()
+
+        reader = Press(TRIPS, fetch, lambda seconds: None)
+        found, = reader.read("alerta", NOW)
+        self.assertEqual((found["key"], found["at"], found["claims"][0]["kms"]), ("https://alertachiapas.com/1", datetime(2026, 12, 8, 8, tzinfo=CHIAPAS).timestamp(), [86.4]))
+        self.assertEqual(len(asked), 3)  # robots.txt, the links and the articles: no page is opened
+        self.assertEqual(reader.read("alerta", NOW, lambda key: key == found["key"]), [])
+        self.assertEqual(len(asked), 4)
+        broken = True
+        self.assertEqual([a["key"] for a in reader.read("alerta", NOW)], [found["key"]])  # its feed is still there
+
+    def test_what_did_not_change_is_not_read_again(self):
+        item = "<item><title>Cierre</title><link>https://x.mx/{}</link><pubDate>Tue, 08 Dec 2026 14:00:00 +0000</pubDate><description>x</description></item>"
+        marks_seen, mark, body = [], "a", item.format(1)
+
+        def fetch_new(url, seen):
+            marks_seen.append(seen)
+            return (None, seen) if seen == mark else (body.encode(), mark)
+
+        reader = Press(TRIPS, lambda url: b"", lambda seconds: None, fetch_new)
+        self.assertEqual([len(reader.read("cuarto", NOW + minute * 60)) for minute in (0, 2, 4)], [1, 0, 0])
+        self.assertEqual(len(reader.read("cuarto", NOW + HOUR)), 1)  # nobody is believed for ever
+        self.assertEqual(marks_seen, [None, "a", "a", None])
+        mark, body = "b", "<html>mantenimiento</html>"
+        with self.assertRaises(SourceChanged):
+            reader.read("cuarto", NOW + HOUR + 120)
+        body = item.format(2)
+        self.assertEqual([a["key"] for a in reader.read("cuarto", NOW + HOUR + 240)], ["https://x.mx/2"])  # what could not be read is asked again
+
+    def test_the_page_of_the_day_can_change_when_its_list_does_not(self):
+        url, lines = "https://www.nmas.com.mx/carreteras-bloqueadas-hoy-8-de-diciembre-de-2026/", ["07:15 horas. Cierre total en la carretera Pichucalco-Ixtacomitán, km 86+400."]
+        listed = f"<url><loc>{url}</loc><news:title>Carreteras</news:title><news:publication_date>2026-12-08T07:00:00-06:00</news:publication_date></url>"
+
+        def fetch_new(asked, seen):
+            text = listed if "sitemap" in asked else "<p>" + "</p><p>".join(lines) + "</p>"
+            return (None, seen) if seen == text else (text.encode(), text)
+
+        reader, kept = Press(TRIPS, lambda url: b"", lambda seconds: None, fetch_new), set()
+        for expected in (1, 0, 1):
+            found = reader.read("nmas", NOW, kept.__contains__)
+            self.assertEqual(len(found), expected)
+            kept |= {a["key"] for a in found}
+            if not expected:
+                lines.append("07:40 horas. Cierre total en la carretera Ocosingo-Oxchuc.")
+
+    def test_only_what_changed_travels(self):
+        class Site(BaseHTTPRequestHandler):
+            def do_GET(self):
+                same_one = self.headers["If-None-Match"] == '"a"'
+                body = b"" if same_one else gzip.compress(b"hola")
+                self.send_response(304 if same_one else 200)
+                for name, value in (("ETag", '"a"'), ("Content-Encoding", "gzip"), ("Content-Length", str(len(body)))):
+                    self.send_header(name, value)
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *_):
+                pass
+
+        site = HTTPServer(("127.0.0.1", 0), Site)
+        self.addCleanup(site.server_close)
+        self.addCleanup(site.shutdown)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{site.server_port}/"
+        raw, mark = sources.fetch_new(url)
+        self.assertEqual((raw, mark), (b"hola", ('"a"', None)))
+        self.assertEqual(sources.fetch_new(url, mark), (None, mark))
 
 
 class Gathering(unittest.TestCase):
@@ -144,7 +260,38 @@ class Gathering(unittest.TestCase):
 
     def test_without_an_authority_it_takes_three(self):
         without = [text.replace("Protección Civil", "un vecino") for text in (CLOSED, AGAIN, THIRD)]
-        self.assertEqual([self.says(outlet, text) for outlet, text in zip(("alerta", "orbe", "diario"), without)], [[], [], [("publish", "closed")]])
+        self.assertEqual([self.says(outlet, text) for outlet, text in zip(("alerta", "orbe", "diario"), without)], [[("ask", None)], [], [("publish", "closed")]])
+
+    def test_the_first_one_that_tells_a_closure_is_asked_and_the_next_is_looked_for(self):
+        without = [text.replace("Protección Civil", "un vecino") for text in (CLOSED, AGAIN)]
+        self.assertEqual(self.says("siete", "Cierre total en una carretera de Chiapas por un hundimiento."), [])  # nobody knows where
+        self.assertFalse(self.desk.hunting())
+        self.assertEqual(self.says("alerta", without[0]), [("ask", None)])
+        self.assertIn("Solo lo dice una fuente y no cita a ninguna autoridad.", self.to(7)[-1])
+        self.assertTrue(self.desk.hunting())
+        self.says("orbe", without[1])
+        self.assertIn("Lo dicen 2 fuentes y no citan a ninguna autoridad.", self.store.open_drafts()[0]["text"])
+        self.assertEqual(len(self.to(7)), 1)  # one closure, one question
+        self.says("diario", THIRD)
+        self.assertEqual((len(self.events()), self.desk.hunting()), (1, False))
+
+    def test_the_search_has_an_end(self):
+        self.says("alerta", CLOSED)
+        self.clock.time += 5 * HOUR
+        self.desk.gather()
+        self.assertFalse(self.desk.hunting())
+
+    def test_in_a_hurry_the_news_are_read_sooner(self):
+        readers, read = Readers(self.store, TRIPS, self.clock, lambda url: b""), []
+        readers.hurry = lambda: hurry
+        for key in ("press", "bulletins", "forecast", "fronts", "rivers", "stations"):
+            setattr(readers, "read_" + key, lambda key=key: read.append((key, (self.clock.time - NOW) // 60)))
+        for hurry, press_at, bulletins_at in ((False, [0, 2, 4, 6, 8, 10], [0]), (True, list(range(11, 21)), [11, 16])):
+            read.clear()
+            for minute in range(0, 11) if not hurry else range(11, 21):
+                self.clock.time = NOW + minute * 60
+                readers.check()
+            self.assertEqual([[at for key, at in read if key == name] for name in ("press", "bulletins")], [press_at, bulletins_at])
 
     def test_another_kilometre_is_another_event(self):
         self.says("alerta", CLOSED)

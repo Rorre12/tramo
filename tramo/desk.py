@@ -15,10 +15,11 @@ from tramo.trips import UnknownPlace
 log = logging.getLogger("tramo.desk")
 OFFICIAL = {"pc": "Protección Civil Chiapas"}  # what the readers bring from the pages of the authorities
 LASTS = 12             # hours that a notice without a time limit is good for
+HUNT = 4 * HOUR        # how long a closure that one more voice would confirm makes Tramo read more often
 RENEW = 6 * HOUR       # with less than this left, new voices that say the same make it last longer
 BECAUSE = {"slide": "un derrumbe", "sink": "un hundimiento", "flood": "una inundación", "crash": "un accidente",
            "spill": "un derrame o un incendio", "protest": "un bloqueo", "works": "obras"}
-WHY = {"few": "Solo lo dice una fuente.", "no exact place": "Ninguna dice el lugar exacto.",
+WHY = {"no exact place": "Ninguna dice el lugar exacto.",
        "one place": "Solo una fuente dice el lugar exacto.", "they do not agree": "Las fuentes no dicen lo mismo del paso.",
        "withdrawn": "Ahí retiraste un aviso hace poco.", "off": "La publicación automática está apagada."}
 
@@ -32,9 +33,18 @@ def told(status, voices):
     return f"{start}{because}, según {quoting(voices, True)}."
 
 
+def doubt(why, voices):
+    """Why Tramo asks instead of publishing."""
+    if why != "few":
+        return WHY[why]
+    many = f"Lo dicen {len(voices)} fuentes" if len(voices) > 1 else "Solo lo dice una fuente"
+    return f"{many}." if any(v["official"] or v["who"] for v in voices) else f"{many} y no {'citan' if len(voices) > 1 else 'cita'} a ninguna autoridad."
+
+
 class Desk:
     def __init__(self, store, trips, clock, bot=None):
         self.store, self.trips, self.clock, self.bot = store, trips, clock, bot
+        self._hunt_until = 0
         self._busy = threading.RLock()
 
     # By a person
@@ -77,6 +87,10 @@ class Desk:
         return self._same_place(place, self._covered(board(self.store, self.trips, self.clock.now())["events"]))
 
     # By itself
+
+    def hunting(self):
+        """Whether somebody told a closure not long ago and one more voice would be enough to publish it."""
+        return self.clock.now() < self._hunt_until
 
     def voices(self, now, settled):
         """What every source said in the last hours, without what a person withdrew."""
@@ -124,7 +138,7 @@ class Desk:
         """
         with self._busy:
             now, settled, done = self.clock.now(), self.store.settled(), []
-            voices = self.voices(now, settled)
+            voices, self._hunt_until = self.voices(now, settled), 0
             if not voices:
                 return done
             shown = self._covered(board(self.store, self.trips, now)["events"])
@@ -134,6 +148,7 @@ class Desk:
                 return event and {"status": event["status"], "at": event["published_at"]}
 
             found = same.decide(voices, now, same.model(), claims.map_of(self.trips), known)
+            self._hunt_until = max((v["at"] + HUNT for e in found if e["do"] == "ask" and e["why"] in ("few", "one place") for v in e["voices"]), default=0)
             placed = {(v["article"], code) for e in found if e["place"] for v in e["members"] for code in v["codes"]}
             for event in sorted(found, key=lambda e: (e["do"] != "publish", -SEVERITY.get(e["status"], 0))):
                 if event["do"] == "ask" and not event["place"] and any((v["article"], code) in placed for v in event["members"] for code in v["codes"]):
@@ -191,7 +206,7 @@ class Desk:
                 self.store.close_draft(waiting)
             return "renew" if event["do"] == "wait" else "publish", notice
         title = f"{STATUSES[event['status']]}: {self.trips.where(*spot(form)) if place else self._around(event['voices'])}"
-        body = f"{form['text']} {WHY[why]}"
+        body = f"{form['text']} {doubt(why, event['voices'])}"
         if waiting:
             if (draft := self.store.draft(waiting)) and draft["open"]:  # it was already asked: only what it says changes
                 self.store.change_draft(waiting, title, body, at, form)

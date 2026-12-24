@@ -15,8 +15,11 @@ SOURCES = {"forecast": ("Pronóstico por hora del SMN", 3 * HOUR),  # first, bec
            "bulletins": ("Comunicados de Protección Civil", 15 * MINUTE),
            "fronts": ("Aviso de frentes fríos del SMN", 30 * MINUTE),
            "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR),
-           "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE),
-           "press": ("Noticias de carreteras", 10 * MINUTE)}  # the last ones, because they are many
+           "press": ("Noticias de carreteras", 2 * MINUTE),
+           "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE)}  # the last ones, because they are many
+# When somebody told a closure and one more voice would be enough to publish it
+HURRY = {"press": MINUTE, "bulletins": 5 * MINUTE}
+TICK = 15              # seconds between two looks at the clock
 RETRY = 5 * MINUTE     # after a failure; twice as long after each one in a row
 STILL_GOOD = DAY       # how old what was kept can be: the forecast covers more than four days
 LOG_LASTS = 30 * DAY
@@ -30,13 +33,15 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch):
         self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
-        self.press = Press(trips, fetch, *(() if fetch is sources.fetch else (lambda seconds: None,)))  # an invented page needs no rest
+        self.press = Press(trips, fetch, *((time.sleep, sources.fetch_new) if fetch is sources.fetch else (lambda seconds: None,)))  # an invented page needs no rest
         self.news = lambda: None  # what to do after reading what somebody says about a road
         self.ask = lambda draft: None  # and with a bulletin that tells how a road is
+        self.hurry = lambda: False  # whether a closure waits for one more voice
         self.edition, self.hours, self.front, self.flows = 0, {}, None, []
         self.bulletins, self.stations, self._listed = [], [], (None, [])
         self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in SOURCES.items()}
         self._next, self._failures = dict.fromkeys(SOURCES, 0), dict.fromkeys(SOURCES, 0)
+        self._tried = dict.fromkeys(SOURCES, 0)
         self._stop, self._busy, self._since = threading.Event(), threading.Lock(), clock.now()
         self._recall()
 
@@ -69,7 +74,7 @@ class Readers:
         except Exception as reason:
             error = "No respondió."
             log.warning("%s: %r", key, reason)
-        every = SOURCES[key][1]
+        every, self._tried[key] = SOURCES[key][1], now
         self._failures[key] = self._failures[key] + 1 if error else 0
         self._next[key] = now + (min(every, RETRY * 2 ** (self._failures[key] - 1)) if error else every)
         self.status[key].update(error=error, **({} if error else {"read_at": now}))
@@ -159,10 +164,15 @@ class Readers:
         self.edition += 1
         self.store.keep("rivers", self.clock.now(), self.flows)
 
+    def _due(self, key, now, hurry):
+        """Whether it is time to read a source. In a hurry it comes sooner, unless the source is failing."""
+        return now >= self._next[key] or bool(hurry and key in HURRY and not self._failures[key] and now - self._tried[key] >= HURRY[key])
+
     def check(self, *keys):
         """Read some sources now or, without names, the ones whose time has come."""
         with self._busy:
-            keys = keys or [k for k in SOURCES if self.clock.now() >= self._next[k]]
+            now, hurry = self.clock.now(), self.hurry()
+            keys = keys or [k for k in SOURCES if self._due(k, now, hurry)]
             for key in keys:
                 self._attempt(key)
             if {"press", "bulletins"} & set(keys):
@@ -191,9 +201,9 @@ class Readers:
                 self.store.drop_reports(self.clock.now() - reports.LIFE)
                 self.store.drop_readings(self.clock.now() - LOG_LASTS)
                 self.store.drop_articles(self.clock.now() - ARTICLES_LAST)
-            except Exception:  # whatever happens, the next minute it tries again
+            except Exception:  # whatever happens, it tries again
                 log.exception("the readers stumbled")
-            self._stop.wait(MINUTE)
+            self._stop.wait(TICK)
 
     def stop(self):
         self._stop.set()
