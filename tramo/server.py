@@ -117,7 +117,7 @@ def create_app(store, password, replay=False, bot=None, readers=None, background
     readers = readers or Readers(store, trips, clock)
     desk = Desk(store, trips, clock, bot)
     bot.newsroom, readers.news = Newsroom(bot, desk), desk.gather
-    readers.ask, readers.hurry = (lambda draft: bot.newsroom.tell("ask", draft)), desk.hunting
+    readers.ask, readers.hurry = desk.ask, desk.hunting
     sessions, failures, jobs, started, ready = set(), [], {}, clock.now(), Ready()
     if replay:
         store.clear_notices()

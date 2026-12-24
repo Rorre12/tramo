@@ -1,14 +1,18 @@
 """Where a notice is published: from the panel, from Telegram or, when what was read is enough, by itself.
 
-What is published by itself says so, quotes every source with its link and reaches the editors with a button to
-withdraw it. What is not sure enough waits for one of them as a draft.
+Every notice on screen is a case, and each post of Civil Protection opens one, changes it or ends it: a tree fell, they
+are taking it away, the hill came down, one lane is open, it is free. The media complete what it does not say, confirm
+it and, when it is silent, are enough if several agree. A case that nobody talks about any more expires and says so.
+
+What is published by itself says it, quotes every source with its link and reaches the editors with a button to
+withdraw it. What is not sure enough waits in the panel, and Tramo goes on looking for who confirms it.
 """
 import logging
 import threading
 from collections import Counter
 
 from tramo import claims, instagram, same
-from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, board, check, quoting, spot
+from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, check, on_screen, quoting, spot
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
 
@@ -17,21 +21,25 @@ OFFICIAL = dict.fromkeys(("pc", instagram.OUTLET), "Protección Civil Chiapas") 
 LASTS = 12             # hours that a notice without a time limit is good for
 HUNT = 4 * HOUR        # how long a closure that one more voice would confirm makes Tramo read more often
 RENEW = 6 * HOUR       # with less than this left, new voices that say the same make it last longer
+AGAIN = HOUR           # Civil Protection says the same again after this: the notice is as new as its last word
+LOOK = 600             # seconds after which everything is thought again, although nobody said anything new
+MOST = 4               # voices that a notice names: the line has to fit in a phone
 BECAUSE = {"slide": "un derrumbe", "sink": "un hundimiento", "flood": "una inundación", "crash": "un accidente",
-           "spill": "un derrame o un incendio", "protest": "un bloqueo", "works": "obras"}
+           "tree": "un árbol caído", "spill": "un derrame o un incendio", "protest": "un bloqueo", "works": "obras"}
 WHY = {"no exact place": "Ninguna dice el lugar exacto.",
        "one place": "Solo una fuente dice el lugar exacto.", "they do not agree": "Las fuentes no dicen lo mismo del paso.",
        "withdrawn": "Ahí retiraste un aviso hace poco.", "off": "La publicación automática está apagada."}
 
 
-def told(status, voices):
+def told(status, voices, causes=(), working=False, vague=False, place_by=None):
     """What a notice made of several sources says, with our own words: 'Cierre total por un derrumbe, según ...'"""
-    causes = Counter(cause for v in voices for cause in v["causes"])
-    cause = max(causes, key=causes.get, default=None)
+    counted = Counter(cause for v in voices for cause in v["causes"] if not causes or cause in causes)
+    cause = max(counted, key=counted.get, default=None) or next(iter(causes), None)
     because = f" por {BECAUSE[cause]}" if cause and status != "open" else ""
     start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, STATUSES[status])
     said = [{**v, "who": []} for v in voices] if any(v["official"] for v in voices) else voices  # it does not quote itself
-    return f"{start}{because}, según {quoting(said, True)}."
+    return " ".join([f"{start}{because}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open")
+                    + ([f"El lugar exacto lo da {place_by}."] if place_by else ["Todavía no se sabe el punto exacto."] if vague and status != "open" else []))
 
 
 def doubt(why, voices, status=None):
@@ -39,15 +47,16 @@ def doubt(why, voices, status=None):
     if why != "few":
         return WHY[why]
     if all(v["official"] for v in voices):
-        return "Solo lo dice Protección Civil, " + ("y una reapertura necesita que alguien más la confirme." if status == "open" else "y le falta el kilómetro exacto o la hora.")
+        return "Protección Civil no dice en qué punto. Tramo lo sigue buscando en los medios." if status != "open" else "No queda claro cuál de los cierres terminó."
     many = f"Lo dicen {len(voices)} fuentes" if len(voices) > 1 else "Solo lo dice una fuente"
-    return f"{many}." if any(v["official"] or v["who"] for v in voices) else f"{many} y no {'citan' if len(voices) > 1 else 'cita'} a ninguna autoridad."
+    return (f"{many}." if any(v["official"] or v["who"] for v in voices) else f"{many} y no {'citan' if len(voices) > 1 else 'cita'} a ninguna autoridad.") + " Tramo sigue buscando quién lo confirme."
 
 
 class Desk:
     def __init__(self, store, trips, clock, bot=None):
         self.store, self.trips, self.clock, self.bot = store, trips, clock, bot
-        self._hunt_until = 0
+        self._hunt_until, self._look_at, self._mark = 0, 0, None
+        self._pairs = {}  # the evidence between two claims, so that it is measured once
         self._busy = threading.RLock()
 
     # By a person
@@ -56,8 +65,11 @@ class Desk:
         """Save a notice, or say in Spanish what it lacks. Whoever calls this also has to deliver it."""
         with self._busy:
             event = form.get("event")
-            if event is not None and event not in (h[0]["event"] for h in self.store.events()):
+            before = next((h[0] for h in self.store.events() if h[0]["event"] == event), None) if event is not None else None
+            if event is not None and not before:
                 raise Rejected("El aviso que quieres actualizar ya no existe.")
+            if before:  # what is known of the case goes on
+                form = {**{key: before[key] for key in ("causes", "sites", "codes")}, **form}
             draft = self.store.draft(form["draft"]) if form.get("draft") is not None else None
             if draft and form["source"] == "press" and not form.get("voices"):
                 form = {**form, "voices": draft["suggestion"].get("voices", [])}
@@ -85,14 +97,24 @@ class Desk:
     def alone(self, on):
         self.store.keep("alone", self.clock.now(), bool(on))
 
+    def ask(self, draft):
+        """A bulletin tells how a road is. Its page gives the day and not the hour, so a person decides, unless a case
+        already says the same."""
+        said = draft["suggestion"]
+        case = said.get("section") and self.event_at({"km_from": None, "km_to": None, **said})
+        if case and said.get("status") in (None, case["status"]):
+            self.store.close_draft(draft["id"])
+        else:
+            self._tell("ask", draft)
+
     def event_at(self, place):
         """The notice on screen of a place, or None."""
-        return self._same_place(place, self._covered(board(self.store, self.trips, self.clock.now())["events"]))
+        return self._same_place(place, self.cases())
 
     # By itself
 
     def hunting(self):
-        """Whether somebody told a closure not long ago and one more voice would be enough to publish it."""
+        """Whether something happened not long ago: a case that goes on, or a closure that waits for one more voice."""
         return self.clock.now() < self._hunt_until
 
     def voices(self, now, settled):
@@ -107,127 +129,283 @@ class Desk:
                 if settled.get(key, {}).get("notice") in gone:
                     continue
                 found.append({**claim, "key": key, "article": article["key"], "article_marks": article["marks"], "at": article["at"],
-                              "outlet": article["outlet"], "owner": outlet.owner if outlet else article["outlet"].split(":")[0], "official": not outlet, "live": article["outlet"] == instagram.OUTLET,
+                              "outlet": article["outlet"], "owner": outlet.owner if outlet else article["outlet"].split(":")[0], "official": not outlet, "live": article["outlet"] == instagram.OUTLET, "working": claim.get("working", False),
                               "name": outlet.name if outlet else OFFICIAL[article["outlet"]], "url": article["key"].split("#")[0]})
         return found
 
-    def _covered(self, events):
-        """[(event, its pieces of road), ...]"""
-        found = []
-        for event in events:
-            try:
-                found.append((event, [p[:3] for p in self.trips.cover(*spot(event))]))
-            except UnknownPlace:
-                continue
+    def cases(self):
+        """Every notice on screen, with what is needed to know who talks about it."""
+        world, found = claims.map_of(self.trips), []
+        for history, pieces in on_screen(self.store, self.trips, self.clock.now()):
+            last, pieces = history[0], [p[:3] for p in pieces]
+            causes = last["causes"] or [cause for cause, words in claims.CAUSES.items() if words.search(claims.lower(last["text"]))]
+            found.append({**last, "pieces": pieces, "causes": causes, "codes": list({*last["codes"], *world.along(pieces)}), "at": last["published_at"],
+                          "before": {n["status"] for n in history[1:]} - {last["status"]}, "ids": {n["id"] for n in history}})
         return found
 
-    def _known(self, mine, shown, settled):
-        """The event on screen that some claims talk about: one where they already are, or the one of their place."""
-        already = {settled[v["key"]]["notice"] for v in mine if settled.get(v["key"], {}).get("notice")}
-        world, best = claims.map_of(self.trips), (0, None)
-        for event, pieces in shown:
-            if already & {event["id"], *(n["id"] for n in event["history"])}:
-                return event
-            placed = [v for v in mine if v["pieces"]]
-            inside = sum(same.backs(v, pieces, world) for v in placed)
-            if placed and inside * 2 > len(placed) and inside > best[0]:
-                best = inside, event
-        return best[1]
-
     def gather(self):
-        """Look at everything that was read: publish what is sure enough and ask about the rest.
+        """Look at what was read: publish what is sure enough, bring every case up to date and look for the rest.
 
-        Returns what it did: [("publish", notice), ("renew", notice), ("ask", draft), ...]
+        Returns what it did: [("publish", notice), ("renew", notice), ("ask", draft), ("note", draft), ...]. Only the
+        first one is told to the travellers, and only the first and the third to the editors.
         """
         with self._busy:
-            now, settled, done = self.clock.now(), self.store.settled(), []
+            now, mark = self.clock.now(), self.store.mark()
+            if mark == self._mark and now < self._look_at:
+                return []
+            for draft in self.store.open_drafts():  # nobody confirmed it, and it is not news any more
+                if draft["key"].startswith("press:") and now - draft["published_at"] > same.WINDOW:
+                    self.store.close_draft(draft["id"])
+            settled = self.store.settled()
             voices, self._hunt_until = self.voices(now, settled), 0
-            if not voices:
-                return done
-            shown = self._covered(board(self.store, self.trips, now)["events"])
-
-            def known(mine):
-                event = self._known(mine, shown, settled)
-                return event and {"status": event["status"], "at": event["published_at"]}
-
-            found = same.decide(voices, now, same.model(), claims.map_of(self.trips), known)
-            self._hunt_until = max((v["at"] + HUNT for e in found if e["do"] == "ask" and e["why"] in ("few", "one place") for v in e["voices"]), default=0)
-            placed = {(v["article"], code) for e in found if e["place"] for v in e["members"] for code in v["codes"]}
-            for event in sorted(found, key=lambda e: (e["do"] != "publish", -SEVERITY.get(e["status"], 0))):
-                if event["do"] == "ask" and not event["place"] and any((v["article"], code) in placed for v in event["members"] for code in v["codes"]):
-                    continue  # the same article already says it with its place
-                try:
-                    did = self._act(event, shown, settled, now)
-                except (Rejected, UnknownPlace) as error:
-                    log.warning("not published by itself: %s", error)
-                    continue
-                except Exception:  # one odd event must not stop the rest
-                    log.exception("an event could not be decided")
-                    continue
-                if did:
-                    done.append(did)
-                    shown, settled = self._covered(board(self.store, self.trips, now)["events"]), self.store.settled()
+            done = self._hear([v for v in voices if v["live"]], [v for v in voices if not v["live"]], settled, now) if voices else []
+            done += self._weigh([v for v in voices if not v["live"]], [v for v in voices if v["live"] and v["status"] == "open"], now) if voices else []
+            self._hunt_until = max([self._hunt_until, *(case["at"] + HUNT for case in self.cases() if case["status"] != "open")])
+            self._mark, self._look_at = self.store.mark(), now + LOOK
         for what, item in done:  # outside: Telegram can take long
             self._tell(what, item)
         return done
 
-    def _act(self, event, shown, settled, now):
+    # What Civil Protection says
+
+    def _hear(self, official, media, settled, now):
+        """Each post of Civil Protection that is still to be used, in the order in which they came out."""
+        done, world = [], claims.map_of(self.trips)
+        for voice in sorted(official, key=lambda v: v["at"]):
+            if voice["key"] in settled or now - voice["at"] > same.FRESH:
+                continue
+            try:
+                did = self._follow(voice, media, [o for o in official if o["status"] == "open" and o["at"] > voice["at"]], world, now)
+            except (Rejected, UnknownPlace) as error:
+                log.warning("not published by itself: %s", error)
+                continue
+            except Exception:  # one odd post must not stop the rest
+                log.exception("a post could not be decided")
+                continue
+            if did:
+                done.append(did)
+        for case in self.cases():  # a stretch that was published without its exact place: somebody may give it later
+            if case["vague"] and case["auto"] and self.alone and not case["expires_at"] <= now:
+                place, vague, by = same.complete({**case, "how": "stretch", "status": case["status"], "day": None}, media, same.model(), world)
+                if by and not vague:
+                    done.append(("renew", self._change(case, case, now, place=place, vague=False, place_by=by, at=case["at"])))
+                else:
+                    self._hunt_until = max(self._hunt_until, case["at"] + HUNT)
+        return done
+
+    def _follow(self, voice, media, ended, world, now):
+        """What one post of Civil Protection does with the cases on screen."""
+        status, key = voice["status"], [voice["key"]]
+        case, sure = same.follows(voice, self.cases(), world)
+        if case and voice["at"] <= case["at"] and case["source"] == "pc":  # it was already told with something newer
+            self.store.settle(key, notice=case["id"])
+            return None
+        if case and not sure and status == "open":  # two closures on that road, and it does not say which one ended
+            return self._wait(voice, "ask", None, case["event"], now)
+        if case and sure:
+            if status == "caution":  # they talk of the damage or of the works: the road is as it was
+                status = case["status"]
+            exact = same.complete(voice, (), same.model(), world)[0] if voice["how"] in same.EXACT else None
+            new_cause = status != "open" and same.another(voice["causes"], case["causes"])
+            better = {"place": exact, "vague": False} if exact and case["vague"] else {}
+            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and (voice["at"] - case["at"] < AGAIN or status == "open"):
+                self.store.settle(key, notice=case["id"])
+                return None
+            if not self.alone:
+                return self._wait(voice, "ask", better.get("place") or {key: case[key] for key in ("section", "km_from", "km_to")}, case["event"], now, "off")
+            notice = self._change(case, voice, now, status=status, at=voice["at"], **better)
+            self.store.settle(key, notice=notice["id"])
+            return "publish" if status != case["status"] or new_cause else "renew", notice
+        if case:
+            self.store.settle(key, notice=case["id"])
+            return None
+        if status == "open":  # nothing was closed here, and what the media still tell about it is late
+            self.store.settle(key)
+            return None
+        if status == "caution" and not set(voice["causes"]) & same.DANGER:
+            self.store.settle(key)
+            return None
+        if voice["pieces"] and any(o["pieces"] and claims.apart(o["pieces"], voice["pieces"], self.trips) <= same.BESIDE_M for o in ended):
+            self.store.settle(key)  # Tramo was not listening, and it is already over
+            return None
+        place, vague, by = same.complete(voice, media, same.model(), world)
+        if not place or status == "caution" and vague:  # it says it is closed, and not where: the media may know
+            if status != "caution":
+                self._hunt_until = max(self._hunt_until, voice["at"] + HUNT)
+                if voice["how"] != "own":  # a person is asked if it names the road, and only told in the panel if not
+                    return self._wait(voice, "ask" if voice["pieces"] else "note", place, None, now)
+            return None
+        gone = self._withdrawn_here(place)
+        if gone and gone["withdrawn"] >= voice["at"] or not self.alone:
+            return self._wait(voice, "ask", place, None, now, "off" if not self.alone else "withdrawn")
+        notice = self._save(voice, now, place=place, vague=vague, place_by=by, status=status, at=voice["at"])
+        self.store.settle(key + ([by["key"]] if by else []), notice=notice["id"])
+        if waiting := self.store.draft(self._name(voice)):
+            self.store.close_draft(waiting["id"])
+        return "publish", notice
+
+    def _save(self, voice, now, place, status, at, vague=False, place_by=None, event=None, voices=(), causes=None, sites=None, codes=None, working=None):
+        """A notice with what Civil Protection says."""
+        working = voice["working"] if working is None else working
+        said = [{key: v[key] for key in ("name", "url", "at", "who")} for v in ([voice] if voice.get("official") else []) + ([place_by] if place_by else [])]
+        everyone = list({v["name"]: v for v in (*voices, *said)}.values())[:MOST]
+        text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"])
+        return self.store.add_notice(check({**place, "status": status, "hours": LASTS, "text": text, "source": "pc", "url": voice["url"], "published_at": min(at, now), "auto": True,
+                                            "voices": everyone if len(everyone) > 1 else [], "vague": vague, "working": working and status != "open",
+                                            "causes": causes or voice["causes"], "sites": sites or voice["sites"], "codes": codes or voice["codes"]}, self.trips, now), event)
+
+    def _change(self, case, voice, now, status=None, at=None, place=None, vague=None, place_by=None):
+        """The next notice of a case: what the post says, and what was already known of the rest."""
+        at = max(at, case["at"])  # a post can be read after an article that came out later, and it still decides
+        backing = [v for v in case["voices"] if v["name"] != OFFICIAL["pc"]] if status in (None, case["status"]) else []  # they said how it was before
+        return self._save(voice, now, place or {key: case[key] for key in ("section", "km_from", "km_to")}, status or case["status"], at,
+                          case["vague"] if vague is None else vague, place_by, case["event"], [{"name": OFFICIAL["pc"], "url": voice["url"], "at": at, "who": []}] + backing,
+                          list(voice["causes"]) if not case["causes"] or same.another(voice["causes"], case["causes"]) else case["causes"],
+                          list(dict.fromkeys((*case["sites"], *voice["sites"]))), list(dict.fromkeys((*case["codes"], *voice["codes"]))))
+
+    def _name(self, voice):
+        return "press:%s#%d" % voice["key"]
+
+    def _wait(self, voice, what, place, event, now, why="few"):
+        """What Civil Protection says and Tramo cannot place alone, once. Only a closure interrupts a person."""
+        name = self._name(voice)
+        if self.store.has_draft(name):
+            return None
+        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": voice["status"], "hours": LASTS, "event": event,
+                "text": told(voice["status"], [voice], working=voice["working"]), "voices": []}
+        where = self.trips.where(*spot(form)) if place else self._around([voice])
+        title = f"{STATUSES[voice['status']]}: {where}"
+        if any(d["source"] == "pc" and d["title"] == title and voice["at"] - d["published_at"] < HUNT for d in self.store.open_drafts()):
+            return None  # it is the same news again
+        draft = self.store.add_draft(name, "pc", voice["url"], title, f"{form['text']} {doubt(why, [voice], voice['status'])}", min(voice["at"], now), form)
+        return "note" if why == "few" and voice["status"] == "one_lane" else what, draft
+
+    # What the media say
+
+    def _weigh(self, voices, opened, now):
+        """What the media tell: it confirms the cases on screen, changes them if enough agree, or makes a new one."""
+        if not voices:
+            return []
+        settled, done, cases, world = self.store.settled(), [], self.cases(), claims.map_of(self.trips)
+        alive = {v["key"] for v in voices}
+        self._pairs = {pair: found for pair, found in self._pairs.items() if pair[0] in alive and pair[1] in alive}
+
+        def known(mine):
+            if case := self._known(mine, cases, settled):
+                return {"status": case["status"], "at": case["at"], "before": case["before"], "official": case["source"] == "pc", "place": {key: case[key] for key in ("section", "km_from", "km_to")}}
+            # Civil Protection already said that it is open: a closure that the media tell now is of before
+            free = next((o for o in opened if o["pieces"] and any(v["pieces"] and claims.apart(o["pieces"], v["pieces"], self.trips) <= same.BESIDE_M for v in mine)), None)
+            return free and {"status": "open", "at": free["at"], "before": {"closed", "one_lane", "caution"}}
+
+        found = same.decide(voices, now, same.model(), world, known, self._pairs)
+        self._hunt_until = max([self._hunt_until, *(v["at"] + HUNT for e in found if e["do"] == "ask" and e["why"] in ("few", "one place") for v in e["voices"])])
+        placed = {(v["article"], code) for e in found if e["place"] for v in e["members"] for code in v["codes"]}
+        for event in sorted(found, key=lambda e: (e["do"] != "publish", -SEVERITY.get(e["status"], 0))):
+            if event["do"] == "ask" and not event["place"] and any((v["article"], code) in placed for v in event["members"] for code in v["codes"]):
+                continue  # the same article already says it with its place
+            try:
+                did = self._act(event, cases, settled, now)
+            except (Rejected, UnknownPlace) as error:
+                log.warning("not published by itself: %s", error)
+                continue
+            except Exception:  # one odd event must not stop the rest
+                log.exception("an event could not be decided")
+                continue
+            if did:
+                done.append(did)
+                cases, settled = self.cases(), self.store.settled()
+        return done
+
+    def _known(self, mine, cases, settled):
+        """The case that some claims talk about: one where they already are, or the one of their place."""
+        already = {settled[v["key"]]["notice"] for v in mine if settled.get(v["key"], {}).get("notice")}
+        world, best = claims.map_of(self.trips), (0, None)
+        for case in cases:
+            if already & case["ids"]:
+                return case
+            placed = [v for v in mine if v["pieces"]]
+            inside = sum(same.backs(v, case["pieces"], world) for v in placed)
+            if placed and inside * 2 > len(placed) and inside > best[0]:
+                best = inside, case
+        return best[1]
+
+    def _confirm(self, case, event):
+        """The media that say the same as a notice are named in it."""
+        names = {v["name"] for v in case["voices"]}
+        more = [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["all"] if v["status"] == case["status"] and v["name"] not in names]
+        own = case["voices"] or ([{"name": OFFICIAL["pc"], "url": case["url"], "at": case["at"], "who": []}] if case["source"] == "pc" else [])
+        if more and own and len(own) < MOST:
+            self.store.back(case["id"], (own + more)[:MOST])
+
+    def _act(self, event, cases, settled, now):
         mine, place = event["members"], event["place"]
-        keys, on_screen = [v["key"] for v in mine], self._known(mine, shown, settled)
+        keys, case = [v["key"] for v in mine], self._known(mine, cases, settled)
         if event["do"] == "wait":
-            left = on_screen and on_screen["expires_at"] - now
-            again = (event["why"] == "known" and event["voices"] and on_screen and event["status"] == on_screen["status"] != "open" and left < RENEW
-                     and event["count"] >= event["need"] and now - max(v["at"] for v in event["voices"]) < same.FRESH and self.alone)
-            if on_screen:
-                self.store.settle(keys, notice=on_screen["id"])
+            left = case and case["expires_at"] - now
+            again = (event["why"] == "known" and event["voices"] and case and event["status"] == case["status"] != "open" and left < RENEW
+                     and event["count"] >= event["need"] - 1 and now - max(v["at"] for v in event["voices"]) < same.FRESH and self.alone)
+            if case:
+                self.store.settle(keys, notice=case["id"])
+                if event["why"] == "known":
+                    self._confirm(case, event)
             if not again:
                 return None
-            place = {key: on_screen[key] for key in ("section", "km_from", "km_to")}
-        elif place and (here := self._same_place(place, shown)):
+            place = {key: case[key] for key in ("section", "km_from", "km_to")}
+        elif place and (here := self._same_place(place, cases)):
             # Another damage of a stretch that is already closed changes nothing for whoever travels
-            if not on_screen and SEVERITY[here["status"]] >= SEVERITY[event["status"]]:
-                if not here["expired"]:
+            if not case and SEVERITY[here["status"]] >= SEVERITY[event["status"]]:
+                if here["expires_at"] > now:
                     self.store.settle(keys, notice=here["id"])
                     return None
-                on_screen = here
+                case = here
         waiting = next((settled[key]["draft"] for key in keys if settled.get(key, {}).get("draft")), None)
         why = event["why"]
-        if event["do"] == "publish" and self._withdrawn_here(place, now):
+        if event["do"] == "publish" and self._withdrawn_here(place):
             why = "withdrawn"
         elif event["do"] == "publish" and not self.alone:
             why = "off"
-        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": LASTS, "text": told(event["status"], event["voices"]),
-                "event": on_screen["event"] if on_screen else None, "voices": [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["voices"]]}
+        known = {key: list(dict.fromkeys((*(case[key] if case else ()), *(x for v in event["all"] for x in v[key])))) for key in ("causes", "sites", "codes")}
+        if case and case["causes"] and not same.another(known["causes"][len(case["causes"]):], case["causes"]):
+            known["causes"] = case["causes"]  # the same event with other words
+        vague = bool(case and case["vague"] and place and place["km_to"] == case["km_to"])
+        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": LASTS,
+                "text": told(event["status"], event["voices"], known["causes"], any(v["working"] for v in event["voices"]), vague),
+                "event": case["event"] if case else None, "voices": [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["voices"]]}
         official = next((v for v in event["voices"] if v["official"]), None)
         first = official or max(event["voices"], key=lambda v: (bool(v["who"]), v["at"]))
         at = min(now, max(v["at"] for v in event["voices"]))
         if event["do"] != "ask" and why in ("enough", "known"):
-            notice = self.store.add_notice(check({**form, "source": "pc" if official else "press", "url": first["url"],
-                                                  "published_at": at, "auto": True}, self.trips, now), form["event"])
+            notice = self.store.add_notice(check({**form, **known, "vague": vague, "working": any(v["working"] for v in event["voices"]) and event["status"] != "open", "source": "pc" if official else "press",
+                                                  "url": first["url"], "published_at": at, "auto": True}, self.trips, now), form["event"])
             self.store.settle(keys, notice=notice["id"])
             if waiting:
                 self.store.close_draft(waiting)
             return "renew" if event["do"] == "wait" else "publish", notice
         title = f"{STATUSES[event['status']]}: {self.trips.where(*spot(form)) if place else self._around(event['voices'])}"
         body = f"{form['text']} {doubt(why, event['voices'], event['status'])}"
+        # Only what depends on a person interrupts one: that somebody withdrew it, or the switch
+        form["told"] = why in ("withdrawn", "off")
         if waiting:
-            if (draft := self.store.draft(waiting)) and draft["open"]:  # it was already asked: only what it says changes
-                self.store.change_draft(waiting, title, body, at, form)
             self.store.settle(keys, draft=waiting)
-            return None
+            draft = self.store.draft(waiting)
+            if not draft["open"]:
+                return None
+            asked, form["told"] = draft["suggestion"].get("told"), form["told"] or draft["suggestion"].get("told", False)
+            self.store.change_draft(waiting, title, body, at, form)  # it already waits: only what it says changes
+            return ("ask", self.store.draft(waiting)) if form["told"] and not asked else None
         draft = self.store.add_draft("press:%s#%d" % min(keys), "pc" if official else "press", first["url"], title, body, at, form)
         self.store.settle(keys, draft=draft["id"])
-        return "ask", draft
+        return "ask" if form["told"] else "note", draft
 
-    def _same_place(self, place, shown):
+    def _same_place(self, place, cases):
         world, pieces = claims.map_of(self.trips), [p[:3] for p in self.trips.cover(*spot(place))]
         voice = {"how": "km" if place["km_to"] is None and place["km_from"] is not None else "stretch", "pieces": pieces}
-        return next((event for event, there in shown if same.backs(voice, there, world)), None)
+        return next((case for case in cases if same.backs(voice, case["pieces"], world)), None)
 
-    def _withdrawn_here(self, place, now):
-        """What a person withdrew is not published again without that person."""
-        gone = [n for n in self.store.changed_since(now - same.WINDOW) if n["withdrawn"]]
-        return bool(self._same_place(place, self._covered(gone)))
+    def _withdrawn_here(self, place):
+        """What a person withdrew at a place not long ago, or None."""
+        gone = [n for n in self.store.changed_since(self.clock.now() - same.WINDOW) if n["withdrawn"]]
+        return self._same_place(place, [{**n, "pieces": [p[:3] for p in self.trips.cover(*spot(n))]} for n in gone])
 
     def _around(self, voices):
         """The towns or the road that they name, when nobody says the place."""
@@ -243,7 +421,7 @@ class Desk:
         try:
             if what == "publish":
                 self.bot.deliver(item)
-            if what != "renew":
+            if what in ("publish", "ask"):
                 self.bot.newsroom.tell(what, item)
         except Exception:  # the notice is already on the map: the bot tries again what did not arrive
             log.exception("%s was not told", what)

@@ -250,8 +250,8 @@ class Gathering(unittest.TestCase):
         return [text for who, text in self.api.sent if who == chat]
 
     def test_the_second_source_publishes_it(self):
-        self.assertEqual(self.says("alerta", CLOSED, 1), [("ask", None)])
-        self.assertEqual(self.events(), [])
+        self.assertEqual(self.says("alerta", CLOSED, 1), [("note", None)])
+        self.assertEqual((self.events(), self.to(7)), ([], []))  # it waits in the panel, and nobody is interrupted
         self.assertEqual(self.says("orbe", AGAIN), [("publish", "closed")])
         event, = self.events()
         self.assertEqual((event["section"], event["km_from"], event["status"], event["auto"]), (ROAD, 86.4, "closed", True))
@@ -260,8 +260,7 @@ class Gathering(unittest.TestCase):
         self.assertEqual(event["text"], "Cierre total por un hundimiento, según Alerta Chiapas y El Orbe, que citan a Protección Civil.")
         self.assertEqual(self.store.open_drafts(), [])  # the question has its answer
         self.assertIn("Tramo lo publicó solo", self.to(1)[0])
-        self.assertIn("Por revisar", self.to(7)[0])
-        self.assertIn("Lo publiqué solo", self.to(7)[1])
+        self.assertIn("Lo publiqué solo", self.to(7)[0])
         self.assertEqual(self.says("diario", THIRD), [])  # the third one says nothing new
         self.assertEqual(len(self.to(1)), 1)
 
@@ -273,20 +272,20 @@ class Gathering(unittest.TestCase):
 
     def test_without_an_authority_it_takes_three(self):
         without = [text.replace("Protección Civil", "un vecino") for text in (CLOSED, AGAIN, THIRD)]
-        self.assertEqual([self.says(outlet, text) for outlet, text in zip(("alerta", "orbe", "diario"), without)], [[("ask", None)], [], [("publish", "closed")]])
+        self.assertEqual([self.says(outlet, text) for outlet, text in zip(("alerta", "orbe", "diario"), without)], [[("note", None)], [], [("publish", "closed")]])
 
-    def test_the_first_one_that_tells_a_closure_is_asked_and_the_next_is_looked_for(self):
+    def test_the_first_one_that_tells_a_closure_waits_and_the_next_is_looked_for(self):
         without = [text.replace("Protección Civil", "un vecino") for text in (CLOSED, AGAIN)]
         self.assertEqual(self.says("siete", "Cierre total en una carretera de Chiapas por un hundimiento."), [])  # nobody knows where
         self.assertFalse(self.desk.hunting())
-        self.assertEqual(self.says("alerta", without[0]), [("ask", None)])
-        self.assertIn("Solo lo dice una fuente y no cita a ninguna autoridad.", self.to(7)[-1])
+        self.assertEqual(self.says("alerta", without[0]), [("note", None)])
+        self.assertIn("Solo lo dice una fuente y no cita a ninguna autoridad.", self.store.open_drafts()[0]["text"])
         self.assertTrue(self.desk.hunting())
         self.says("orbe", without[1])
         self.assertIn("Lo dicen 2 fuentes y no citan a ninguna autoridad.", self.store.open_drafts()[0]["text"])
-        self.assertEqual(len(self.to(7)), 1)  # one closure, one question
+        self.assertEqual(self.to(7), [])
         self.says("diario", THIRD)
-        self.assertEqual((len(self.events()), self.desk.hunting()), (1, False))
+        self.assertEqual((len(self.events()), self.desk.hunting()), (1, True))  # and now, for how it goes on
 
     def test_the_search_has_an_end(self):
         self.says("alerta", CLOSED)
@@ -344,8 +343,8 @@ class Gathering(unittest.TestCase):
         self.says("orbe", AGAIN)
         until = self.events()[0]["expires_at"]
         self.clock.time += 10 * HOUR
-        self.says("alerta", CLOSED.replace("informó del", "dijo que sigue el"))
-        self.assertEqual(self.says("diario", THIRD), [("renew", "closed")])
+        self.assertEqual(self.says("alerta", CLOSED.replace("informó del", "dijo que sigue el")), [("renew", "closed")])  # one is enough: somebody confirms it
+        self.assertEqual(self.says("diario", THIRD), [])
         event, = self.events()
         self.assertGreater(event["expires_at"], until)
         self.assertEqual(len(self.to(1)), 1)
@@ -373,8 +372,9 @@ class Gathering(unittest.TestCase):
         self.says("orbe", AGAIN)
         self.desk.withdraw(self.events()[0]["id"])
         self.clock.time += HOUR
-        self.assertEqual(self.says("diario", THIRD), [("ask", None)])
-        self.says("cuarto", CLOSED.replace("informó del", "reportó el").replace("por un hundimiento", "tras hundirse"))
+        self.assertEqual(self.says("diario", THIRD), [("note", None)])
+        self.assertEqual(self.says("cuarto", CLOSED.replace("informó del", "reportó el").replace("por un hundimiento", "tras hundirse")), [("ask", None)])
+        self.assertIn("Por revisar", self.to(7)[-1])
         self.assertEqual(self.events(), [])
 
     def test_with_the_switch_off_it_asks(self):
@@ -389,9 +389,11 @@ class Gathering(unittest.TestCase):
     def test_a_question_at_night_makes_no_sound(self):
         heard = []
         self.api.send = lambda chat, text, **options: heard.append(options.get("disable_notification", False))
-        self.says("alerta", CLOSED)
-        self.clock.time += 16 * HOUR  # one in the morning
-        self.says("siete", CLOSED.replace("86+400", "150+200").replace("tramo Pichucalco-Ixtacomitán, ", ""))
+        self.desk.alone = False
+        for hours, km in ((0, "86+400"), (16, "150+200")):  # one in the morning
+            self.clock.time += hours * HOUR
+            for outlet, text in (("alerta", CLOSED), ("orbe", AGAIN)):
+                self.says(outlet, text if not hours else text.replace("86+400", km).replace("tramo Pichucalco-Ixtacomitán, ", "").replace("entre Pichucalco e Ixtacomitán", "de la federal 195"))
         self.assertEqual(heard, [False, True])
 
     def test_the_old_articles_are_forgotten(self):
@@ -512,6 +514,7 @@ class FromTelegram(unittest.TestCase):
         self.store.add_article({"key": "https://alertachiapas.com/1", "outlet": "alerta", "title": "x", "at": NOW, "marks": marks(CLOSED, 3),
                                 "claims": [{**{k: v for k, v in c.items() if k != "text"}, "marks": marks(c["text"])} for c in read(CLOSED)]})
         self.desk.gather()
+        self.write("/pendientes")
         self.assertIn("Solo lo dice una fuente", self.api.sent[-1][1])
         self.press("Publicar")
         event, = self.events()

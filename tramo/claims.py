@@ -16,6 +16,9 @@ from tramo.kilometre import find_kms, metres_between
 from tramo.trips import UnknownPlace, fold
 
 LINK = re.compile(r"https?://[^\s<>\"']+")
+# What a list of places starts each line with. If two lines or more have it, each one is another place
+ITEM = re.compile(r"(?m)^\W{0,3}?([📍🔹🔸▪●•►🟠🔴🟡🟢])")
+NEXT = "¶ "
 SENTENCE = re.compile(r"(?<=[.!?…;])\s+(?=[\"“«¿¡(#]*(?:[A-ZÁÉÍÓÚÑ]|\d{1,2}:\d\d))|\s*\n+\s*|\s*[•●▪►🔴🟠🟡🟢⚠✅🚧🚨📍➡]\ufe0f?\s*")
 
 # The patterns read a text in lower case and without accents, but with its commas.
@@ -27,22 +30,37 @@ OPEN = re.compile(
     rf"\brestablecimiento de (?:la )?circulacion|\brestablec(?:e|en|io|ieron|iendo)(?:se)?\b[^.;]{{0,30}}\b{WAY}\b|"
     rf"\b(?:se|fue|quedo|queda|ha sido)\b(?: \w+)?,? (?:reanud|normaliz|liber|restablec)(?:a|o|ada|ado|ida|ido|e|io)\b[^.;]{{0,40}}\b{WAY}\b|"
     rf"\b{WAY}\b[^.;]{{0,90}}\b(?:fue|quedo|queda|ha sido) (?:liberad|restablecid|reabiert|abiert|reanudad|normalizad)[oa]")
+# The end of the story: "logrando retirar el árbol y liberar la vía". What the same sentence says before is of the past
+FREE = r"(?:liber|restablec|reabr|despej|rehabilit|habilit|reanud|normaliz)"
+RELEASED = re.compile(
+    rf"\b(?:logr(?:o|aron|ando|andose)|permiti(?:o|eron)|procedi(?:o|eron) a|consigui\w+|se pudo) (?:\w+,? ){{0,6}}?{FREE}\w*|"
+    rf"\b{FREE}(?:ando|iendo) (?:la|el|las|los|ambos|por completo|completamente|totalmente)\b")
+PARTLY = re.compile(r"^[^.;]{0,90}?\b(?:un(?: solo)? carril|medio carril|provisional|parcial|intermitente|alternad)")
 ONE_LANE = re.compile(
-    r"\bun(?: solo)? carril\b|\bpaso (?:provisional|alternado|intermitente|parcial|controlado)|\b(?:circulacion|transito) (?:alternad[oa]|intermitente|parcial)|"
-    r"\bde (?:manera|forma) (?:intermitente|alternada|parcial)|\breduccion de (?:un )?carril|\bmedia calzada|\bcierre parcial|\bparcialmente\b|\bobstruccion parcial")
+    r"\bun(?: solo)? carril\b|\bmedio carril\b|\buno de (?:los|sus)(?: \w+)? carriles|\bcierre (?:\w+ )?(?:del|de|en) (?:el |uno )?carril\b|\bcarril(?: \w+){0,4}? cerrado|\bcerrado el carril\b|\bpaso (?:esta |se encuentra )?limitado|\bpaso (?:provisional|alternado|intermitente|parcial|controlado)|\b(?:circulacion|transito) (?:alternad[oa]|intermitente|parcial)|"
+    r"\bde (?:manera|forma) (?:intermitente|alternada|parcial)|\breduccion de (?:un )?carril|\bmedia calzada|\bcierre parcial|\bparcialmente\b(?! (?:nublad|despejad|solead))|\bobstruccion parcial")
 CLOSED = re.compile(
     rf"\bcierres? (?:total|de (?:la |una )?(?:circulacion|carretera|autopista|via\w*|camino)|a la circulacion|carreter|vial|preventiv|en )|\bcorte (?:\w+ )?(?:de |a |en )(?:la )?{WAY}\b|\bcierran\b|\bcierra\b|\bcerraron\b|"
-    rf"\bcierre\b|\bcerro\b|\bcerrad[oa]s?\b|\b(?:sin|no hay|nulo) paso\b|\bincomunicad[oa]s?\b|"
+    rf"\bcierre\b|\bse cerro\b|\bcerro (?:la (?:circulacion|carretera|autopista|via|vialidad)|el (?:paso|tramo|transito|camino|acceso)|ambos|por completo|totalmente|temporalmente)\b|\bcerrad[oa]s?\b|\b(?:sin|no hay|nulo) paso\b|\bincomunicad[oa]s?\b|"
     rf"\b{WAY}\b[^.;]{{0,60}}\b(?:suspendid|interrumpid|bloquead|obstruid|impedid)[oa]s?\b|"
     rf"\b(?:suspend|interrump|bloque|obstru|impid|imposibilit)(?:e|en|io|ieron|ido|ida|a|an|o|aron|ada|ado|eo|eos|ye|yo|yen|yeron|ia|ian|iendo|ando)\b[^.;]{{0,60}}\b{WAY}\b|"
+    rf"\b(?:{WAY}|acceso vehicular)\b[^.;]{{0,60}}\brestringid[oa]\b(?! (?:a|para) \w+ (?:pesad|de carga))|\brestringid[oa] (?:el|la) {WAY}\b|"
     rf"\bbloqueos? (?:carreter|en |sobre )|\bsuspension (?:\w+ )?(?:de |del )(?:la )?{WAY}\b")
 STATUS = ("one_lane", ONE_LANE), ("open", OPEN), ("closed", CLOSED)
 # What was in the way and is not any more: "retiró la tierra que obstruía medio carril"
-SOLVED = re.compile(r"\b(?:retir(?:o|aron|ada|ado|adas|ados)|removi(?:o|eron)|limpi(?:o|aron)|despej(?:o|aron)|quit(?:o|aron))\b[^.;]{0,120}\bque "
-                    r"(?:\w+ )?(?:obstru|bloque|imped|interrump|invad|cerra|cubr|afecta)\w*")
+WAS = r"[^.;]{0,120}\bque (?:\w+ )?(?:obstru|bloque|imped|interrump|invad|cerra|cubr|afecta|mant)\w*(?:ia|ian|aba|aban|yo|yeron|o|aron)\b(?: (?:parcial|total)mente| por completo| de manera parcial)?"
+DONE = r"\b(?:realiz(?:o|aron)|llev(?:o|aron) a cabo|efectu(?:o|aron)|ejecut(?:o|aron)|conclu(?:yo|yeron|imos))\b"
+CLEAR = r"\b(?:retir(?:o|ar)|corte|remocion|remover|limpieza|levantamiento|despeje)\b"
+SOLVED = re.compile(rf"(?:\b(?:retir(?:o|aron|ada|ado|adas|ados)|removi(?:o|eron)|limpi(?:o|aron)|despej(?:o|aron)|quit(?:o|aron))\b|{DONE}[^.;]{{0,80}}{CLEAR}){WAS}(?:[^.;]{{0,30}}\b(?:un|medio) carril\b)?|"
+                    r"(?<!una vez )\bconclu(?:yo|yeron|imos|idos|idas|ir)\b[^.;]{0,40}\b(?:trabajos|labores|maniobras|retiro|limpieza)\b(?:[^.;]{0,160}\bobstru\w+ (?:\w+ )?(?:un|medio) carril\b)?")
+# Someone is working on it: it does not say how the road is, but it is news for whoever waits
+WORKING = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|iniciaron|trabajos|labores|maniobras|maquinaria|a la espera de)\b[^.;]{0,90}\b(?:retir(?:o|ar|an|ando)|remocion|remover|"
+                     r"limpieza|liberar|liberacion|despejar|restablecer|rehabilitar|rehabilitacion|reparacion|acondicionamiento|trasiego)\b|\bmaquinaria\b[^.;]{0,50}\b(?:traslad|trabaj|permanec|labor)")
+NOW = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|retiran?|atienden?|permanecen?|se encuentran?|se reporta|se registran?)\b")
 CAUSES = {
-    "slide": r"derrumb|desliza|deslizo|deslave|desgaj|caida de (?:rocas|piedras|material|un arbol)|\brocas\b|\btalud|remocion de",
-    "sink": r"hundimi|hundi[oe]|socav|colaps|\bgrieta|agriet|\bcedio|\bcedieron|fractura",
+    "slide": r"derrumb|desliza|deslizo|deslave|desgaj|caida de (?:rocas|piedras|material)|\brocas\b|\btalud|remocion de",
+    "sink": r"hundimi|hundi[oe]|socav|(?<!arbol )(?<!arboles )colaps|\bgrieta|agriet|\bcedio|\bcedieron|fractura",
+    "tree": r"\barbol(?:es)?\b(?: \w+)? (?:caid|colaps|derrib|desgaj)|\bcaida de (?:\w+ ){0,3}arbol|\barbol(?:es)?\b[^.;]{0,30}\bobstru",
     "flood": r"inund|encharc|anega|desbord|crecida",
     "crash": r"choque|chocar|accidente|volca|volco|colision|percance|siniestr|salida del camino|atropell",
     "spill": r"derrame|\bpipa\b|incendi|autotanque",
@@ -50,8 +68,14 @@ CAUSES = {
     "works": r"\bobras?\b|mantenimiento|rehabilitacion",
 }
 CAUSES = {cause: re.compile(words) for cause, words in CAUSES.items()}
-HAZARD = re.compile("|".join(CAUSES[c].pattern for c in ("slide", "sink", "flood")) + r"|\bextrem\w+ (?:\w+ )?precauci|neblina|\bbaches?\b")
-ROADISH = re.compile(rf"\b(?:{WAY[3:-1]}|carreter\w+|caminos|tramos|puentes|vados?|vias|vialidades|bulevar|boulevard|calzada|carril\w*|federal \d+|km|kilometros?)\b")
+HAZARD = re.compile("|".join(CAUSES[c].pattern for c in ("slide", "sink", "flood", "tree")) + r"|\bextrem\w+ (?:\w+ )?precauci|neblina|\bbaches?\b")
+ROADISH = re.compile(rf"\b(?:{WAY[3:-1]}|carreter\w+|caminos|tramos|puentes|vados?|vias|vialidades|bulevar|boulevard|calzada|carril\w*|vial|federal \d+|km|kilometros?)\b")
+
+ANGRY = re.compile(r"manifest|protest|planton|normalist|\bcnte\b|magisteri|poblador|habitantes|ejidatari|transportist")
+NATURAL = {"slide", "sink", "flood", "tree", "crash"}  # "provocó el bloqueo del tránsito" is not a protest
+HARMLESS = re.compile(r"\bno (?:se (?:encuentra|ve|ven) )?(?:compromet|afect|represent|impid)\w*|\bsin (?:afecta|representar|comprometer|riesgo|reportes? de|registros? de)\w*|\bno se (?:reporta|registra)n?\b")
+RURAL = re.compile(r"\bterraceria\b|\b(?:tramo|camino|carretera) municipal\b|\bcaminos? de acceso\b|\bcaminos? (?:rural|vecinal|saca)|\bcaminos? (?:a|de|al|hacia) (?:(?:la|el|las|los) )?(?:localidad|comunidad|rancheria|colonia|ejido|canton|poblado|zona)")
+CLEANED = re.compile(rf"\b(?:retiro|retir(?:aron|ada|ado)|remocion|limpieza|desazolve|desasolve|desrame|poda|derribo)\b[^.;]{{0,70}}(?:{HAZARD.pattern})")
 
 # What has not happened, may happen or happened long ago
 MAYBE = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|en caso de|posibles?|probab\w+|riesgos? de|eventual\w*|programad[oa]s?|preve[n]?|prevista?s?|anunci\w+|"
@@ -59,7 +83,8 @@ MAYBE = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|en caso de|posibles?|pr
 TIGHT = re.compile(r"\b(?:evitar|respetar|atender|sin(?! embargo)|ni|exige\w*|exigir|amenazan?)\W+(?:\w+\W+){0,2}$")
 NOT_YET = re.compile(r"\b(?:mientras|hasta|cuando|para|a fin de|aun no|todavia no|no|sin que|una vez|esperan?|buscan?|podr\w+|permit\w+)\W+(?:\w+\W+){0,4}$")
 DENIED = re.compile(r"\bno (?:se |ha |han |esta |estan )?$")  # "el vehículo no obstruye la circulación"
-NOT_THIS = re.compile(r"\b(?:les|le|nos|al)\W+$")  # "les bloqueó el paso", "al cierre de junio"
+NOT_THIS = re.compile(r"\b(?:les|le|nos)\W+(?:\w+\W+){0,3}$|\bal\W+$")  # "les bloqueó el paso", "al cierre de junio"
+AVOIDED = re.compile(r"\b(?:para que|a fin de que|para no|sin que)\b[^.;]{0,60}$")  # "para que no se queden incomunicadas"
 DREADED = re.compile(r"\b(?:evit\w+|preven(?!tiv)\w+|riesgos?|posibles?|futur[oa]s?|nuevos)\W+(?:\w+\W+){0,4}$")
 LATER = re.compile(r"\W*(?:[\w+]+\W+){0,12}?a partir de (?:las|este|el|manana)")
 FEARED = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|podran?|en caso de|posibles?|probab\w+|riesgo|se recomienda|recomendaci\w+|pronostic\w+|preve[n]?|prevenir|evitar|vigila\w*|susceptib\w+|simulacro\w*)\b")
@@ -89,7 +114,9 @@ BETWEEN = re.compile(rf"\b(?:entre|une|conecta|comunica)\b(?: con)?(?: a)?(?: lo
 FROM_TO = re.compile(rf"\b(?:de|desde) ({NAME}) (?:a|hacia|hasta) ({NAME})")
 SITE = re.compile(rf"\b(?:altura|cerca|proximidades|inmediaciones|frente|crucero|entronque|caseta(?: de cobro)?|comunidad|rancheria|ribera|ejido|poblado|localidad|colonia|puente|arroyo|vado|rancho|finca)"
                   rf"(?: (?:de|del|a|la|el|los|las|al|en|comunidad|rancheria|ribera|ejido|poblado|colonia|capilla|puente|arroyo|caseta|crucero))* ({NAME}|[A-Z]\w+)")
+BYPASS = re.compile(r"\blibramiento\b[^.;]{0,80}\bk(?:ilometro|m)s?\b|\bk(?:ilometro|m)s?\b[^.;]{0,60}\blibramiento\b")
 LABEL = re.compile(r"^(?:La|El|Los|Las|En|Carretera|Autopista|Tramo|Federal|Estatal|Libramiento|Via|Cierran?|Cierre|Total|Bloqueo|Reabren?|Liberan|Hay|Circulacion|Sobre|Punto|Dos|Tres|Por|Con|De|Del|A|Al)\s+(?=[A-Z])")
+OFFICE = re.compile(rf"\bProteccion Civil(?: Municipal| Estatal)?(?: (?:y|e) \w+)? (?:de|en) ({NAME})")
 HALF = re.compile(r",? (?:y|e|mientras que|en tanto que|asi como|ademas de) |; ")
 JOINS = {"de", "del", "la", "las", "el", "los", "y", "e", "en", "a", "al", "por", "con", "sobre", "entre", "km"}
 NUMBER = re.compile(r"\b(?:federal|estatal|carretera|mex(?:ico)?|fed|ruta)\b\D{0,12}?(\d{2,3})\b(?!\s*(?:\+|km|kilometro|metros|viviendas|personas))")
@@ -102,9 +129,14 @@ EITHER = 1.3       # another way that takes less than this many times the usual 
 STRETCH_M = 45000  # between two towns further apart than this, a notice says nothing useful
 WALK_MIN = 100     # how far the way between two towns is looked for
 HEADING = 6        # words: a line this short above the place is about it
+FIRST = 3          # sentences, with the headline: after them a short line is not a heading
 QUIET = 2          # sentences without a place after which a state is not of the last one, and if the text only has one place
 QUIET_ALONE = 5
 STALE = 3          # days: what a text says of an older day is a memory
+LOCAL_KM = 70      # every small road starts at 0, and the map does not have the posts of all: up to here a kilometre alone does not tell which one
+AROUND_M = 45000   # between a kilometre and the town that is named with it
+TOWARDS = .75      # a road goes to a place if it covers at least a quarter of the distance
+PAST_END = 2       # kilometres after the last post that is known of a road
 
 
 def lower(text):
@@ -121,8 +153,17 @@ def capitals(text):
 
 
 def sentences(text):
-    text = re.sub(r"#(?=\w)", "", LINK.sub(" ", text)).replace("\xa0", " ")
+    """The sentences of a text. The first one of each line of a list of places starts with NEXT."""
+    text = re.sub(r"#(?=\w)", "", LINK.sub(" ", text)).replace("\xa0", " ").replace("\u200b", "")
+    marks = Counter(at[1] for at in ITEM.finditer(text))
+    text = ITEM.sub(lambda at: "\n" + NEXT if marks[at[1]] > 1 else at[0], text)
     return [s for s in (" ".join(part.split()) for part in SENTENCE.split(text)) if len(s) > 3]
+
+
+def sound(name):
+    """How a name sounds: the census says Tzinteel and Civil Protection, Tzintehel."""
+    name = re.sub(r"g(?=[ei])", "j", name).replace("v", "b").replace("z", "s").replace("h", "").replace("ll", "y").replace("k", "c").replace("qu", "c")
+    return re.sub(r"(.)\1+", r"\1", name.replace(" ", ""))
 
 
 class Map:
@@ -162,6 +203,10 @@ class Map:
         reach = trips.reach
         for i, (name, key) in enumerate(zip(reach.names, reach.ids)):
             self.towns.setdefault("07" + key[:3], {}).setdefault(fold(name), []).append(i)
+        self.sounds = {code: defaultdict(list) for code in self.towns}  # the same, by how they sound
+        for code, names in self.towns.items():
+            for name, same_name in names.items():
+                self.sounds[code][sound(name)] += same_name
         words = Counter(word for name in reach.names for word in set(fold(name).split()))
         self.rare = {word: math.log(len(reach.names) / n) for word, n in words.items()}
         self.known = set(self.codes) | set(self.spots) | {name for road in self.roads.values() for name in road}
@@ -263,11 +308,51 @@ class Map:
         except UnknownPlace:
             return ()
 
+    def past_end(self, road, km):
+        """The end of a road for a kilometre a little after its last known post."""
+        spans = [(self.trips.roads[s].span, s) for s in self.trips.highways[road]]
+        (low, first), (high, last) = min((a, s) for (a, _), s in spans), max((b, s) for (_, b), s in spans)
+        for end, section, away in ((low, first, low - km), (high, last, km - high)):
+            if 0 < away <= PAST_END:
+                metre = self.trips.roads[section].metres_at(end)[0]
+                return ((section, metre, metre),)
+        return ()
+
+    def along(self, pieces):
+        """The municipalities of the towns beside some pieces of road."""
+        return {town["id"][:5] for s, *_ in pieces for town in self.trips.sections[s]["towns"]}
+
+    def by_kilometre(self, kms, towns, federal, toll):
+        """The only road with that kilometre close to the towns that the text names, when it does not say which one.
+
+        A low kilometre is in every road, also in the small ones whose posts nobody has: it is only enough if the
+        text says that the road is federal or has a toll.
+        """
+        if not towns or not (federal or toll or kms[0] > LOCAL_KM):
+            return None
+        near, found = [self.trips.by_id[self.seats[t]] for t in towns if t in self.seats], []
+        for road in self.roads:
+            fast = self.trips.highway_names[road].startswith("Autopista")
+            if fast != bool(toll) or federal and not fast and not road.startswith("federal"):
+                continue
+            pieces = self.on_road(road, kms[0], kms[-1])
+            if pieces and near and all(metres_between(self.point(pieces[0][:2]), (t["lon"], t["lat"])) < AROUND_M for t in near):
+                found.append(road)
+        return found[0] if len(found) == 1 else None
+
+    def leads(self, spot, other, codes):
+        """Whether the road of a spot goes towards another place: "tramo Xochimilco–Plan de Ayala" is not in any road
+        that only passes near one of the two."""
+        ends = [self.trips.reach.points[i] for code in codes for i in self.towns.get(code, {}).get(other, ())] or [self.point(t) for t in self.touches(other)]
+        here = self.point(spot)
+        return not ends or any(self.trips.roads[spot[0]].nearest(*end)[1] < max(SNAP_M, metres_between(here, end) * TOWARDS) for end in ends)
+
     def snap(self, site, codes, pieces):
         """A town of the census as a point of the road that the text names or, without one, of the closest road. It is
         None if two places with that name are next to the road: the text does not say which one."""
-        found = []
-        for i in {i for code in codes for name in (site, *(a + site for a in ("la ", "el ", "las ", "los "))) for i in self.towns.get(code, {}).get(name, ())}:
+        found, forms = [], (site, *(a + site for a in ("la ", "el ", "las ", "los ")))
+        same_name = {i for code in codes for name in forms for i in self.towns.get(code, {}).get(name, ())}
+        for i in same_name or {i for code in codes for name in forms if len(site) > 5 for i in self.sounds.get(code, {}).get(sound(name), ())}:
             lon, lat = self.trips.reach.points[i]
             best = (SNAP_M, None)
             if not pieces and (point := self.trips.nearest(lon, lat)):
@@ -294,8 +379,9 @@ def length(pieces):
 
 
 def _names(text, world):
-    """What a sentence names: (pairs of towns, other places, single towns, words of the places that the map does not have)."""
-    text, pairs, sites, towns, taken = capitals(text), [], [], [], []
+    """What a sentence names: (pairs of towns, other places, single towns, whether it is a small road of its own, the
+    stretches that the network does not know by their two ends)."""
+    text, pairs, sites, towns, taken, own, ends = capitals(text), [], [], [], [], [], []
 
     def clean(name):
         """'Carretera Pichucalco' is Pichucalco, but 'La Trinitaria' is not Trinitaria."""
@@ -310,6 +396,8 @@ def _names(text, world):
             pairs.append((known[0], known[-1]))
         elif any(ROADISH.search(b) for b in (text[max(0, at.start() - 30):at.start()].lower(),)) or any(known):
             sites.extend(fold(n) for n, k in zip(names, known) if not k)
+            ends.append((fold(names[0]), fold(names[-1])))
+            own.append(len(names) == 2 and not any(known))  # "el camino Tzajalá-Mesbiljá" is not the highway that passes near
         towns.extend(k for k in known if k)
 
     for at in DASHED.finditer(text):
@@ -329,7 +417,7 @@ def _names(text, world):
             name = clean(at[0])
             if fold(name) in world.codes:
                 towns.append(world.named(name))
-    return pairs, [s for s in dict.fromkeys(sites) if s not in world.codes and s.count(" ") < 5], list(dict.fromkeys(towns))
+    return pairs, [s for s in dict.fromkeys(sites) if s not in world.codes and s.count(" ") < 5], list(dict.fromkeys(towns)), any(own), ends
 
 
 def _kms(text):
@@ -357,7 +445,7 @@ def _road(numbers, pairs, towns, kms, toll, world):
         if score < 3 and not (kms and score >= 1.5 and toll):
             continue
         if kms:
-            if not world.on_road(key, kms[0], kms[-1]):
+            if not (world.on_road(key, kms[0], kms[-1]) or score >= 3 and world.past_end(key, kms[0])):
                 continue
             score += 2
         if score > points:
@@ -370,8 +458,13 @@ def _road(numbers, pairs, towns, kms, toll, world):
 def locate(found, world):
     """Put a claim on the network, as exactly as its words allow: a kilometre, a town on the road or a stretch."""
     kms, pairs, towns = found["kms"], [tuple(p) for p in found["pairs"]], found["towns"]
+    towns = towns or ([] if pairs else found["office"])
     codes = list(dict.fromkeys(world.codes[t] for t in (*towns, *(n for p in pairs for n in p)) if t in world.codes and t != "tuxtla"))
     road, pieces, how = _road(found["numbers"], pairs, towns, kms, found["toll"], world), (), ""
+    if kms and found["bypass"]:
+        road = None  # a bypass counts its own kilometres
+    elif kms and not road:
+        road = world.by_kilometre(kms, dict.fromkeys((*towns, *(n for p in pairs for n in p))), found["federal"], found["toll"])
     if road and found["toll"] is None and not kms and world.trips.highway_names[road].startswith("Autopista"):
         road = None  # its two ends have a free road too, and the text does not say that it is the one with a toll
     stretches, either = [], []
@@ -388,11 +481,11 @@ def locate(found, world):
     stretch = min(stretches, key=length, default=())
     if not stretch and either:  # two roads go between those towns, and the text does not say which one
         pieces, how = min(either, key=length), "either"
-    if kms and not road and stretch:  # the road with posts that goes between those towns
+    if kms and not road and stretch and not found["bypass"]:  # the road with posts that goes between those towns
         ways = {world.road_of.get(s) for s, *_ in stretch}
         road = next((r for r in ways if r and near(world.on_road(r, kms[0], kms[-1]), stretch, world, 1000)), None)
     if road and kms:
-        pieces, how = world.on_road(road, kms[0], kms[-1]), "km"
+        pieces, how = world.on_road(road, kms[0], kms[-1]) or world.past_end(road, kms[0]), "km"
         far = stretch and length(stretch) <= STRETCH_M and not near(pieces, stretch, world, 8000)
         if not far and stretch and length(stretch) <= STRETCH_M:  # or it is not next to the place that it names
             spots = [spot for site in found["sites"] if (spot := world.snap(site, codes, stretch))]
@@ -402,13 +495,16 @@ def locate(found, world):
     else:
         if stretch:
             pieces, how = stretch, "stretch" if length(stretch) <= STRETCH_M else "road"
-        for site in found["sites"]:
-            spot = world.snap(site, codes, pieces if how in ("stretch", "either") else ())
-            if spot:
+        for site in found["sites"] if pieces or not found["own"] else ():
+            spot = world.snap(site, {*codes, *world.along(pieces)}, pieces)
+            other = next((b if site == a else a for a, b in found["ends"] if site in (a, b) and a != b), None)
+            if spot and not pieces and other and not world.leads(spot, other, codes):
+                found = {**found, "own": True}
+            elif spot:
                 pieces, how = ((spot[0], spot[1], spot[1]),), "site"
                 break
     if not how and codes:
-        how = "town"
+        how = "own" if found["own"] else "town"  # a small road that the map does not have, or only the town
     return {**found, "road": road, "pieces": [list(p) for p in pieces], "how": how, "codes": codes}
 
 
@@ -417,6 +513,11 @@ def near(a, b, world, metres):
 
 
 def samples(pieces, trips, step=1500):
+    return _samples(tuple(map(tuple, pieces)), trips, step)
+
+
+@lru_cache(maxsize=4000)
+def _samples(pieces, trips, step):
     return [trips.roads[s].point_at(start + (end - start) * i / n) for s, start, end in pieces
             for n in [max(1, math.ceil((end - start) / step))] for i in range(n + 1)]
 
@@ -430,12 +531,16 @@ def apart(a, b, trips):
 
 def _status(text):
     """(state of the road that a sentence declares, whether it says that it is still so)."""
-    if SOLVED.search(text) and not STILL.search(text) and not ONE_LANE.search(text):
+    for at in RELEASED.finditer(text):
+        if not NOT_YET.search(text[:at.start()]):
+            return ("one_lane" if PARTLY.match(text[at.end():]) else "open"), False
+    rest = SOLVED.sub(" ", text)
+    if rest != text and not STILL.search(rest) and not ONE_LANE.search(rest):
         return "open", False
     for status, pattern in STATUS:
         for at in pattern.finditer(text):
             before = re.split(r"[;:]", text[:at.start()])[-1]
-            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or status == "closed" and DENIED.search(before) or LATER.match(text[at.end():]):
+            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or status == "closed" and (DENIED.search(before) or AVOIDED.search(before)) or LATER.match(text[at.end():]):
                 continue
             return status, bool(STILL.search(text))
     return None, False
@@ -462,21 +567,26 @@ def _day(text, today):
 
 def _facts(sentence, today, world):
     """What one sentence says, still without a place on the map. None if it is not about a road now."""
-    text = lower(sentence)
+    text = lower(sentence.removeprefix(NEXT))
     day = _day(text, today)
     if day is False or day and not -1 <= (today - day).days <= STALE:
         return None
     status, still = _status(text)
     causes = [cause for cause, words in CAUSES.items() if any(not DREADED.search(text[:at.start()]) for at in words.finditer(text))]
-    if not status and HAZARD.search(text) and not FEARED.search(text):
+    if "protest" in causes and NATURAL & set(causes) and not ANGRY.search(text):
+        causes.remove("protest")
+    working = bool(WORKING.search(text)) and status != "open"
+    if not status and HAZARD.search(text) and not FEARED.search(text) and not HARMLESS.search(text) and (NOW.search(text) or HAZARD.search(CLEANED.sub(" ", text))):
         status = "caution"
-    pairs, sites, towns = _names(sentence, world)
+    pairs, sites, towns, own, ends = _names(sentence, world)
     numbers = NUMBER.findall(text)
     toll = True if re.search(r"\bautopista|\bcuota\b", text) else False if re.search(r"\bfederal|\blibre\b", text) else None
-    return {"status": status, "still": still, "causes": causes, "numbers": numbers, "kms": _kms(sentence), "pairs": [list(p) for p in pairs],
+    return {"status": status, "still": still or bool(working and STILL.search(text)), "causes": causes, "numbers": numbers, "kms": _kms(sentence), "pairs": [list(p) for p in pairs],
             "sites": sites, "towns": towns, "toll": toll, "day": day.isoformat() if day else None,
             "who": [who for who, words in WHO.items() if words.search(text)], "road_words": bool(ROADISH.search(text)),
-            "another": bool(OTHERS.search(text)), "text": sentence}
+            "another": bool(OTHERS.search(text)), "text": sentence.removeprefix(NEXT), "working": working, "own": own or bool(RURAL.search(text)), "ends": ends, "next": sentence.startswith(NEXT),
+            "federal": bool(re.search(r"\bfederal\b", text)), "bypass": bool(BYPASS.search(text)),
+            "office": [t for at in OFFICE.finditer(capitals(sentence)) if (t := world.named(at[1])) in world.codes]}
 
 
 def _halves(sentence, today, world):
@@ -527,9 +637,12 @@ def _join(claim, facts):
         now, new = claim["status"], facts["status"]
         if now in (None, "caution") or facts["still"] and new != "caution" or new in ("open", "one_lane") and not claim["still"]:
             claim["status"], claim["still"] = new, facts["still"]
-    for key in ("causes", "numbers", "kms", "pairs", "sites", "towns", "who"):
+    for key in ("causes", "numbers", "kms", "pairs", "sites", "towns", "who", "office", "ends"):
         claim[key] = claim[key] + [x for x in facts[key] if x not in claim[key]]
     claim["kms"].sort()
+    claim["working"] = claim["status"] != "open" and (facts["working"] or claim["working"])
+    for key in ("federal", "bypass", "own"):
+        claim[key] = claim[key] or facts[key]
     claim["toll"] = facts["toll"] if claim["toll"] is None else claim["toll"]
     claim["day"] = claim["day"] or facts["day"]
     claim["text"] += " " + facts["text"]
@@ -538,12 +651,15 @@ def _join(claim, facts):
 def read(title, body, at, trips):
     """The claims of a text published at `at`: [{status, causes, kms, pieces, how, who, day, text...}, ...]."""
     world, today = map_of(trips), local(at).date()
-    claims, last, quiet, heading = [], None, 0, None
+    claims, last, quiet, heading, line = [], None, 0, None, 0
     for facts in (f for s in [title or ""] + sentences(body) for f in _halves(s, today, world)):
+        line += bool(not facts or facts["text"])
         if not facts:
             last = None
             continue
-        if not claims and facts["status"] in ("closed", "one_lane", "open") and not _placed(facts) and not facts["towns"] and len(facts["text"].split()) <= HEADING:
+        if facts["next"]:
+            last = None  # another place of a list: what it says is not of the one before
+        if line <= FIRST and not claims and facts["status"] in ("closed", "one_lane", "open") and not _placed(facts) and not facts["towns"] and len(facts["text"].split()) <= HEADING:
             heading = facts["status"]  # "CIERRE TOTAL", and the place in the next line
         if _placed(facts) and (facts["road_words"] or facts["pairs"]):
             twin = next((c for c in reversed(claims) if _same_spot(c, facts, world)), None)
@@ -562,16 +678,20 @@ def read(title, body, at, trips):
             last, quiet = facts, 0
             claims.append(last)
         else:
+            if last and facts["working"] and not facts["towns"] and quiet < QUIET and last["status"] != "open":
+                last["working"] = True  # "Continúan los trabajos de limpieza"
             quiet += 1
     everyone = [who for who, words in WHO.items() if words.search(lower(f"{title}. {body}"))]
     found = []
-    if heading and claims and not claims[0]["status"]:
-        claims[0]["status"] = heading
+    if heading and claims and (not claims[0]["status"] or heading == "open" and len(claims) == 1 and claims[0]["status"] != "one_lane"):
+        claims[0].update(status=heading, working=claims[0]["working"] and heading != "open")
     for claim in claims:
+        if not claim["status"] and claim["working"] and (claim["still"] or claim["causes"]):
+            claim["status"] = "caution"  # it says that they work there, and not how the road is
         if not claim["status"]:
             continue
         claim = locate(claim, world)
         if claim["how"]:
-            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text")} |
+            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working")} |
                          {"who": claim["who"] or everyone})
     return found

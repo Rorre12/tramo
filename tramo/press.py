@@ -301,8 +301,9 @@ class Press:
             done()
         return found
 
-    def read_all(self, now, known=lambda key: False):
-        """Every outlet, a few at a time. `answers` keeps how each one went.
+    def read_all(self, now, known=lambda key: False, each=lambda articles: None):
+        """Every outlet, a few at a time. `answers` keeps how each one went and `each` gets its articles at once, so that
+        the first one that tells something does not wait for the slowest.
 
         Who does not answer is asked again later, each time later, so that it does not make the rest wait.
         """
@@ -317,7 +318,9 @@ class Press:
                 if i:
                     self.sleep(PAUSE)
                 try:
-                    found += self.read(key, now, known)
+                    some = self.read(key, now, known)
+                    each(some)
+                    found += some
                     self.answers[key] = {"at": now, "error": None, "failed": 0}
                 except Exception as error:  # one outlet that fails is not a reason to stop the rest
                     failed = self.answers.get(key, {}).get("failed", 0) + 1

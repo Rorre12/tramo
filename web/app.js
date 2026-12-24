@@ -373,7 +373,7 @@ function notice(e) {
     el('p', { class: 'until' }, `${e.expired ? 'Venció' : 'Vale hasta'} ${dot(when(e.expires_at, board.now))} `, ...sources(e), `, ${ago(e.published_at, board.now)}.`),
     e.reach ? fold('far-' + e.event, 'people', 'A quién le queda lejos', far.places ? `${far.places === 1 ? 'Una localidad' : `${number(far.places)} localidades`}, ${people(far.people)}` : 'Localidades sin otro camino', ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
       e.expired ? null : el('button', { type: 'button', class: 'see', onclick: () => look(e) }, icon('map', 18), 'Verlos en el mapa'), el('p', { class: 'soft' }, FAR_NOTE)) : null,
-    e.history.length ? fold('before-' + e.event, 'clock', 'Antes de esto', e.history.length === 1 ? 'Un aviso anterior' : `${e.history.length} avisos anteriores`, el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: ${n.status_text.toLowerCase()}. `, link(n.url, 'Fuente'))))) : null)
+    e.history.length ? fold('before-' + e.event, 'clock', 'Antes de esto', e.history.length === 1 ? 'Un aviso anterior' : `${e.history.length} avisos anteriores`, el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: ${n.text} `, link(n.url, 'Fuente'))))) : null)
 }
 function choice(w) {
   const extra = [w.toll_km && `${w.toll_km} km de cuota`, w.dirt_km && `${w.dirt_km} km de terracería`].filter(Boolean).join(', ')
@@ -533,7 +533,7 @@ function old() {
   alone(); board.now = Date.now() / 1000 + ahead
   if (grow(board, trip)) take(way, { quick: true, stay: true }); else hours.tick(board.now)
 }
-setInterval(() => { if (!document.hidden) refresh() }, 60000)
+setInterval(() => { if (!document.hidden) refresh() }, 30000)
 /** A server that has just started takes a few seconds to read the forecast. */
 function untilRain(tries = 12) { if (tries && !board.replay && !readAt(board)) setTimeout(() => refresh().then(() => untilRain(tries - 1)), 4000) }
 addEventListener('offline', () => { if (board && !board.replay) alone() }); addEventListener('online', refresh)

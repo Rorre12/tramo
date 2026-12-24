@@ -1,4 +1,8 @@
-"""Whether several publications tell the same event, and whether they are enough to publish it without asking.
+"""Which publications tell the same event, which case on screen they go on with, and what is enough to publish.
+
+Civil Protection decides. One post of it opens a case, changes it or ends it, and `follows` finds which one it talks
+about, also when it does not repeat the place. What it does not say, `complete` looks for in the media. If it is
+silent, several media that agree are enough: that is what the rest of this file is about.
 
 Each pair of claims is compared as in record linkage (Fellegi and Sunter, 1969): every signal, such as the distance
 between the two places or the cause, adds or takes evidence, and the total becomes a probability. The claims that
@@ -7,6 +11,7 @@ one text and outlets of one owner are a single voice (Dong, Berti-Équille and S
 
 The weights live in data/matcher.json. scripts/evolve_matcher.py found them.
 """
+import heapq
 import json
 import math
 from functools import lru_cache
@@ -16,6 +21,7 @@ from tramo.claims import SNAP_M, STRETCH_M, apart, length, words_of
 from tramo.config import ROOT
 
 HOUR = 3600
+ECHO = 6 * HOUR        # the media go on telling a closure for hours after it changed: what was already told is not news yet
 WINDOW = 36 * HOUR     # publications further apart than this are not put together
 FRESH = 12 * HOUR      # without a newer voice than this, nothing is published by itself
 RECENT = 6 * HOUR      # an outlet that spoke this long before the newest one says how it was: it does not deny it
@@ -25,8 +31,11 @@ RECENT = 6 * HOUR      # an outlet that spoke this long before the newest one sa
 COPY_ARTICLE, COPY_CLAIM = .35, .65
 COPY_WORDS = 12        # groups of words that two texts need for a copy to be told
 EXACT = ("km", "site")
+DANGER = {"slide", "sink", "flood", "tree"}  # what stays on the road until somebody takes it away
 SHORT_M = 5000         # "from km 80 to 84" is still an exact place; "from km 10 to 50" is not
-RELATED = [{"slide", "sink"}, {"slide", "flood"}, {"sink", "flood"}, {"crash", "spill"}, {"slide", "works"}, {"sink", "works"}]
+VAGUE_M = 70000        # how long a stretch can be when Civil Protection says that it is closed and not where
+BESIDE_M, CLASH_M = 3000, 1500  # between two exact places of one case, and if they name different causes
+RELATED = [{"slide", "sink"}, {"slide", "tree"}, {"slide", "flood"}, {"sink", "flood"}, {"crash", "spill"}, {"slide", "works"}, {"sink", "works"}]
 # Bits of evidence before the evolution: what somebody who knows the roads would say.
 START = {
     "prior": -4.0,            # two claims of the same days, without knowing anything else
@@ -116,13 +125,17 @@ def apart_by_rule(a, b):
 
 
 class Pairs:
-    """The evidence between every two claims, measured once."""
+    """The evidence between every two claims. `kept` remembers it from one time to the next: a claim never changes."""
 
-    def __init__(self, voices, world):
-        self.voices, self.signals = voices, {}
+    def __init__(self, voices, world, kept=None):
+        self.voices, self.signals, kept = voices, {}, {} if kept is None else kept
         for i, j in combinations(range(len(voices)), 2):
-            if not apart_by_rule(voices[i], voices[j]):
-                self.signals[i, j] = signals(voices[i], voices[j], world)
+            a, b = voices[i], voices[j]
+            if not apart_by_rule(a, b):
+                names = (a["key"], b["key"]) if "key" in a and "key" in b else (i, j)
+                if names not in kept:
+                    kept[names] = signals(a, b, world)
+                self.signals[i, j] = kept[names]
 
     def bits(self, weights):
         return {pair: evidence(found, weights) for pair, found in self.signals.items()}
@@ -136,22 +149,31 @@ def group(pairs, weights):
     """
     bits, same, maybe = pairs.bits(weights), bits_of(weights["same"]), bits_of(weights["maybe"])
     groups = {i: [i] for i in range(len(pairs.voices))}
-
-    def between(a, b):
-        found = [bits.get((min(i, j), max(i, j))) for i in groups[a] for j in groups[b]]
-        return None if None in found else sum(found) / len(found)
-
-    links = {(a, b): value for a, b in combinations(groups, 2) if (value := between(a, b)) is not None}
-    while links:
-        (a, b), best = max(links.items(), key=lambda link: link[1])
-        if best < same:
-            break
+    links = {i: {} for i in groups}  # {group: {other: (sum of its pairs, how many)}}
+    for (i, j), value in bits.items():
+        links[i][j] = links[j][i] = value, 1
+    # The average of two groups together is never more than the best of them: who starts below never gets there
+    queue = [(-value, i, j) for (i, j), value in bits.items() if value >= same]
+    heapq.heapify(queue)
+    while queue:
+        value, a, b = heapq.heappop(queue)
+        total, many = links.get(a, {}).get(b, (0, 0))
+        if not many or -value != total / many:
+            continue  # one of the two has changed since then
         groups[a] += groups.pop(b)
-        links = {pair: value for pair, value in links.items() if a not in pair and b not in pair}
-        for c in groups:
-            if c != a and (value := between(*sorted((a, c)))) is not None:
-                links[tuple(sorted((a, c)))] = value
-    doubts = [pair for pair, value in links.items() if value >= maybe]
+        mine, others = links[a], links.pop(b)
+        for c in {*mine, *others} - {a, b}:
+            if c in mine and c in others:
+                total, many = mine[c][0] + others[c][0], mine[c][1] + others[c][1]
+                mine[c] = links[c][a] = total, many
+                if total / many >= same:
+                    heapq.heappush(queue, (-total / many, *sorted((a, c))))
+            else:  # they have claims of one article: never together
+                mine.pop(c, None)
+                links[c].pop(a, None)
+            links[c].pop(b, None)
+        mine.pop(b, None)
+    doubts = [(a, b) for a, near in links.items() for b, (total, many) in near.items() if a < b and total / many >= maybe]
     return groups, doubts
 
 
@@ -194,10 +216,10 @@ def _place(world, refs, low=None, high=None):
     return None
 
 
-def _stretch(voice, world):
+def _stretch(voice, world, ways=("stretch",), longest=STRETCH_M):
     """The stretch that a claim says, as a notice says it, or None if it is too long or goes by several roads."""
     pieces = [p for p in voice["pieces"] if p[2] > p[1]]
-    if voice["how"] != "stretch" or not pieces or length(pieces) > STRETCH_M:
+    if voice["how"] not in ways or not pieces or length(pieces) > longest:
         return None
     large = [p for p in pieces if not world.trips.sections[p[0]]["minor"]]
     roads = {world.road_of.get(s) for s, *_ in large}
@@ -212,8 +234,17 @@ def _point(voice, world):
     section, metre, _ = voice["pieces"][0]
     road = world.road_of.get(section)
     if voice["how"] == "km":
-        return _place(world, (road, section), voice["kms"][0], voice["kms"][-1]) or _place(world, (road, section), voice["kms"][0])
-    return _place(world, (road, section), road and round(world.trips.roads[section].km_at(metre), 1))
+        if place := _place(world, (road, section), voice["kms"][0], voice["kms"][-1]) or _place(world, (road, section), voice["kms"][0]):
+            return place  # and if not, it is a little after the last post that is known
+    if not road:
+        return _place(world, (section,))
+    km = world.trips.roads[section].km_at(metre)
+    if voice["how"] == "site" and voice["kms"] and abs(km - voice["kms"][0]) > 3:  # it says another kilometre: it counts from another place
+        low, high = world.trips.roads[section].span
+        if world.trips.sections[section]["metres"] < STRETCH_M and (whole := _place(world, (road, section), math.ceil(low * 10) / 10, math.floor(high * 10) / 10)):
+            return whole
+    low, high = world.trips.roads[section].span
+    return _place(world, (road, section), min(max(round(km, 1), math.ceil(low * 10) / 10), math.floor(high * 10) / 10))
 
 
 def backs(voice, stretch, world):
@@ -250,22 +281,95 @@ def place_of(voices, world):
     return guess or (min(stretches)[3] if stretches else None), False
 
 
+def alike(a, b):
+    """Whether two lists of causes can be of one event. None if one of them says nothing."""
+    if not a or not b:
+        return None
+    return bool(set(a) & set(b)) or any({x, y} in RELATED for x in a for y in b)
+
+
+def another(causes, before):
+    """Whether something else happened at the place of a case: the hill came down where the tree had fallen."""
+    return bool(causes and before) and not set(causes) & set(before) and (not alike(causes, before) or "tree" in {*causes, *before})
+
+
+def follows(voice, cases, world):
+    """The case on screen that a post of the authority goes on with, and whether it is sure: (case, sure).
+
+    Each case is {pieces, causes, sites, codes, vague, status, at}. A post with an exact place goes on with the case
+    that is there, also if the cause is another one: the hill came down where the tree had fallen. One that only
+    names the road or the town needs that no other case fits as well, and to end a case, that nothing speaks against.
+    """
+    found = []
+    for case in cases:
+        if voice["how"] not in EXACT and case["url"] == voice["url"]:
+            continue  # one post that tells two places tells two cases
+        same_cause, sites = alike(voice["causes"], case["causes"]), (words_of(voice["sites"]), words_of(case["sites"]))
+        shared, broad = bool(sites[0] & sites[1]), voice["how"] not in EXACT
+        if not broad:
+            away = apart(voice["pieces"], case["pieces"], world.trips)
+            near = 1500 if case["vague"] else CLASH_M if same_cause is False else BESIDE_M
+            points = 5 - away / BESIDE_M if away <= near else 0
+        elif same_cause is False or all(sites) and not shared or case["status"] == "open" != voice["status"]:
+            points = 0
+        elif voice["how"] == "own":  # the way to a ranch is not the highway that passes near
+            points = shared
+        elif voice["pieces"]:
+            points = 2 * (backs({**voice, "how": "stretch"}, case["pieces"], world))
+        else:  # only the town: many roads leave from it
+            points = bool(set(voice["codes"]) & set(case["codes"]) and (set(voice["causes"]) & set(case["causes"]) or shared))
+        if points:
+            sure = not broad or shared or not sites[0] or voice["status"] != "open"
+            found.append((points + .5 * bool(same_cause) + .5 * shared, case["at"], sure, case))
+    if not found:
+        return None, False
+    found.sort(key=lambda f: f[:2], reverse=True)
+    points, _, sure, case = found[0]
+    return case, sure and (len(found) == 1 or points > found[1][0] or voice["how"] in EXACT)
+
+
+def complete(voice, others, weights, world):
+    """Where to put what the authority says: (place, whether it is only a stretch, the voice that gave the exact place).
+
+    If it gives no exact place, it is looked for in the media that tell the same event. One is enough here, because
+    the authority already says that it is closed and around where. Without any, it is the stretch that it names.
+    """
+    if voice["how"] in EXACT and voice["pieces"] and (place := _point(voice, world)):
+        return place, max(length(voice["pieces"]), 1000 * (place["km_to"] or 0) - 1000 * (place["km_from"] or 0) if place["km_to"] else 0) > SHORT_M, None
+    enough, found = bits_of(weights["same"]), []
+    for other in others:
+        if other["how"] not in EXACT or not other["pieces"] or other["status"] not in (voice["status"], "caution") or abs(other["at"] - voice["at"]) > FRESH:
+            continue
+        if voice["pieces"] and not backs(other, voice["pieces"], world) or not voice["pieces"] and not set(other["codes"]) & set(voice["codes"]):
+            continue
+        bits = evidence(signals(voice, other, world), weights)
+        if bits >= enough:
+            found.append((other, bits))
+    if found:
+        def trust(item):
+            other, bits = item
+            return sum(apart(other["pieces"], more["pieces"], world.trips) <= 1500 for more, _ in found), bool(other["who"]), other["how"] == "km", bits
+        for other, _ in sorted(found, key=trust, reverse=True):
+            if place := _point(other, world):
+                return place, False, other
+    place = _stretch(voice, world, ("stretch", "road", "doubt"), VAGUE_M)
+    return place, bool(place), None
+
+
 def verdict(voices, now, world, known=None, place=None):
-    """What to do with an event: {"do": "publish", "ask" or "wait", "status", "place", "voices", "why"}.
+    """What to do with what the media tell: {"do": "publish", "ask" or "wait", "status", "place", "voices", "why"}.
 
     An event is published by itself with two voices if one of them is an authority or quotes it by its name, and with
-    three if nobody does, and two of them have to agree on the place. A post of the authority itself is enough alone
-    if it gives the kilometre: a long stretch would close on the map what is open. To say that a road is open again
-    takes one more, because to be wrong there puts someone on a road that is closed. `known` is what is already
-    published: {"status", "at"}. Only newer voices can change it.
-
-    With too few voices a person is asked, if one of them quotes an authority or if they tell a closure and where it is.
-    On 8 December the first outlet spoke 23 minutes after Civil Protection and quoted nobody; the second, hours later.
+    three if nobody does, and two of them have to agree on the place. To say that a road is open again takes one more,
+    because to be wrong there puts someone on a road that is closed, and so does to say something else than what Civil
+    Protection said not long ago: they are often late. `known` is the case that is already on screen:
+    {"status", "at", "before": the states it already had, "place", "official": whether Civil Protection said it}. Only newer voices can change it, and a state that
+    it already left behind is an echo: the media tell a closure hours after it ended.
     """
     said = [g for g in independent(latest([v for v in voices if now - v["at"] <= WINDOW]))]
     if known:
         said = [g for g in ([v for v in g if v["at"] > known["at"]] for g in said) if g]
-    heads = [max(g, key=lambda v: (v.get("live", False), v["at"])) for g in said]  # its page gives the day of a bulletin and not the hour
+    heads = [max(g, key=lambda v: v["at"]) for g in said]
     if not heads:
         return {"status": known and known["status"], "place": None, "voices": [], "all": [], "need": 0, "count": 0, "do": "wait", "why": "known"}
     newest = max(v["at"] for v in heads)
@@ -276,12 +380,16 @@ def verdict(voices, now, world, known=None, place=None):
     status = status if says[status] else "caution"
     mine = [v for v in heads if v["status"] == status and newest - v["at"] <= FRESH]
     named, official = any(v["official"] or v["who"] for v in mine), any(v["official"] for v in mine)
-    alone = status != "open" and any(v.get("live") and v["how"] == "km" and length(v["pieces"]) <= SHORT_M for v in mine)
-    need = 1 if alone else (2 if named else 3) + (status == "open" and not official)
+    against = bool(known and known.get("official") and now - known["at"] < FRESH and status != known["status"])
+    need = (2 if named else 3) + (status == "open" and not official or against)
     place, sure = (place, True) if place else place_of(heads, world)
+    if known and known.get("place"):
+        place, sure = known["place"], True
     result = {"status": status, "place": place, "voices": mine, "all": heads, "need": need, "count": len(mine)}
     if known and status in (known["status"], "caution"):
         return {**result, "do": "wait", "why": "known"}
+    if known and status in known.get("before", ()) and newest - known["at"] < ECHO:
+        return {**result, "do": "wait", "why": "echo"}
     if status == "open" and not known:
         return {**result, "do": "wait", "why": "nothing was closed"}
     if now - newest > FRESH:
@@ -296,18 +404,18 @@ def verdict(voices, now, world, known=None, place=None):
         return {**result, "do": "ask", "why": "no exact place"}
     if not sure:
         return {**result, "do": "ask", "why": "one place"}
-    if status == "caution" and not any(set(v["causes"]) & {"slide", "sink", "flood"} for v in mine):
+    if status == "caution" and not any(set(v["causes"]) & DANGER for v in mine):
         return {**result, "do": "wait", "why": "no danger is named"}
     return {**result, "do": "publish", "why": "enough"}
 
 
-def decide(voices, now, weights, world, known=lambda voices: None):
+def decide(voices, now, weights, world, known=lambda voices: None, kept=None):
     """The events that some claims tell and what to do with each one: [{members, do, status, place...}, ...]
 
     `known` says what is already published for some claims. What stays without enough voices has one more chance:
     if several say that the same stretch is closed, it is closed, even if they talk of two damages in it.
     """
-    pairs = Pairs(voices, world)
+    pairs = Pairs(voices, world, kept)
     groups, doubts = group(pairs, weights)
     found = {}
     for key, members in groups.items():

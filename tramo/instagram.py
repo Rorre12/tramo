@@ -28,10 +28,11 @@ class KeyRefused(Exception):
     """Meta does not accept the key any more: a person has to connect the account again."""
 
 
-def ask(path, key):
+def ask(path, key, headers=lambda headers: None):
     """What Meta answers. The key goes in a header, so that no address that is written down has it."""
     try:
         with urlopen(Request(GRAPH + path, headers={"User-Agent": USER_AGENT, "Authorization": f"Bearer {key}"}), timeout=15) as response:
+            headers(response.headers)
             return json.loads(response.read())
     except HTTPError as error:
         try:
@@ -49,10 +50,26 @@ def query(mine, posts=POSTS, after=""):
     return f"{mine}?fields=business_discovery.username({ACCOUNT}){{media.limit({posts}){f'.after({after})' if after else ''}{{caption,timestamp,permalink}}}}"
 
 
+class Posts:
+    """Asks for the last posts. `used` is how much of what Meta allows in an hour is already spent, from 0 to 100."""
+
+    def __init__(self, mine, key):
+        self.mine, self.key, self.used = mine, key, 0
+
+    def __call__(self):
+        return ask(query(self.mine), self.key, self._count)
+
+    def _count(self, headers):
+        try:
+            self.used = max(json.loads(headers["X-App-Usage"]).values())
+        except (KeyError, TypeError, ValueError):  # it only comes when there is something to count
+            self.used = 0
+
+
 def connected():
     """How to ask for the last posts, or None if nobody has connected an account."""
     mine, key = setting("INSTAGRAM_ID"), setting("INSTAGRAM_TOKEN")
-    return (lambda: ask(query(mine), key)) if mine and key else None
+    return Posts(mine, key) if mine and key else None
 
 
 def parse(answer):

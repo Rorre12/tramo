@@ -1,4 +1,8 @@
-"""Watch the official sources: bulletins go to the page and to the editor, the weather to the trips."""
+"""Watch the official sources: bulletins go to the page and to the editor, the weather to the trips.
+
+What is slow never makes the rest wait: the posts of Civil Protection, the media and the weather go in three lanes, and
+what somebody says of a road is thought about as soon as it is read.
+"""
 import logging
 import threading
 import time
@@ -18,9 +22,15 @@ SOURCES = {"instagram": ("Instagram de Protección Civil", 2 * MINUTE),  # first
            "rivers": ("Ríos grandes, modelo GloFAS", 6 * HOUR),
            "press": ("Noticias de carreteras", 2 * MINUTE),
            "stations": ("Estaciones de lluvia de Protección Civil", 15 * MINUTE)}  # the last ones, because they are many
-# When somebody told a closure and one more voice would be enough to publish it
+LANES = {"posts": ("instagram",), "media": ("press", "bulletins"), "weather": ("forecast", "fronts", "rivers", "stations")}
+VOICES = LANES["posts"] + LANES["media"]  # who says how a road is
+# When something happened not long ago: a closure that goes on, or that waits for one more voice
 HURRY = {"press": MINUTE, "bulletins": 5 * MINUTE}
-TICK = 15              # seconds between two looks at the clock
+# Seconds between two readings of the posts, calm and in a hurry, while less than this much of what Meta allows is spent
+PACE = (50, 45, 30), (70, 90, 60), (85, 3 * MINUTE, 2 * MINUTE), (1000, 10 * MINUTE, 10 * MINUTE)
+TICK = 5               # seconds between two looks at the clock
+TIDY = 5 * MINUTE      # between two times that what is old is thrown away
+CATCH_UP = 10 * MINUTE  # after longer than this without reading the media, first everything is read and then it is thought about
 RETRY = 5 * MINUTE     # after a failure; twice as long after each one in a row
 STILL_GOOD = DAY       # how old what was kept can be: the forecast covers more than four days
 LOG_LASTS = 30 * DAY
@@ -33,7 +43,7 @@ GIVE_UP = 3            # stations in a row that do not answer: it is the server,
 
 class Readers:
     def __init__(self, store, trips, clock, fetch=sources.fetch, posts=None):
-        self.store, self.trips, self.clock, self.fetch = store, trips, clock, fetch
+        self.store, self.trips, self.clock, self.fetch, self._count = store, trips, clock, fetch, threading.Lock()
         self.posts = posts or (instagram.connected() if fetch is sources.fetch else None)  # how to ask for the posts of Civil Protection
         self.sources = {key: source for key, source in SOURCES.items() if key != "instagram" or self.posts}
         # One outlet that hangs makes all of them wait, so here the patience is short. An invented page needs no rest.
@@ -41,12 +51,13 @@ class Readers:
                       Press(trips, fetch, lambda seconds: None))
         self.news = lambda: None  # what to do after reading what somebody says about a road
         self.ask = lambda draft: None  # and with a bulletin that tells how a road is
-        self.hurry = lambda: False  # whether a closure waits for one more voice
+        self.hurry = lambda: False  # whether something happened not long ago
         self.edition, self.hours, self.front, self.flows = 0, {}, None, []
         self.bulletins, self.stations, self._listed = [], [], (None, [])
         self.status = {key: {"name": name, "read_at": None, "error": None} for key, (name, _) in self.sources.items()}
         self._next, self._failures, self._tried = (dict.fromkeys(self.sources, 0) for _ in range(3))
-        self._stop, self._busy, self._since = threading.Event(), threading.Lock(), clock.now()
+        self._stop, self._since = threading.Event(), clock.now()
+        self._busy = {lane: threading.Lock() for lane in LANES}
         self._recall()
 
     @property
@@ -56,7 +67,12 @@ class Readers:
 
     @hours.setter
     def hours(self, hours):
-        self._hours, self.edition = hours, self.edition + 1
+        self._hours = hours
+        self._new_edition()
+
+    def _new_edition(self):
+        with self._count:  # the lanes go at the same time
+            self.edition += 1
 
     def _recall(self):
         """Start with the last thing that was read, with its true time, and not from nothing."""
@@ -81,16 +97,21 @@ class Readers:
         except Exception as reason:
             error = "No respondió."
             log.warning("%s: %r", key, reason)
-        every, self._tried[key] = SOURCES[key][1], now
+        every, self._tried[key] = self.pace() if key == "instagram" else SOURCES[key][1], now
         self._failures[key] = self._failures[key] + 1 if error else 0
         self._next[key] = now + (min(every, RETRY * 2 ** (self._failures[key] - 1)) if error else every)
         self.status[key].update(error=error, **({} if error else {"read_at": now}))
         self.store.add_reading(key, now, time.monotonic() - began, error)
 
+    def pace(self):
+        """How long to wait for the next reading of the posts: as little as Meta allows."""
+        used = getattr(self.posts, "used", 0)
+        return next(hurry if self.hurry() else calm for limit, calm, hurry in PACE if used < limit)
+
     def read_instagram(self):
-        """The new posts of Civil Protection. Only what they say about a road is kept."""
+        """The new posts of Civil Protection, the oldest first. Only what they say about a road is kept."""
         now = self.clock.now()
-        for post in instagram.parse(self.posts()):
+        for post in sorted(instagram.parse(self.posts()), key=lambda post: post["at"]):
             if now - post["at"] < NEWS and not self.store.has_article(post["url"]):
                 self.store.add_article(instagram.understand({**post, "at": min(post["at"], now)}, self.trips))
 
@@ -104,7 +125,8 @@ class Readers:
                 self._understand(item, bulletin)
             latest.append(known[item["id"]])
         if latest != self.bulletins:
-            self.bulletins, self.edition = latest, self.edition + 1
+            self.bulletins = latest
+            self._new_edition()
         self.store.keep("bulletins", self.clock.now(), self.bulletins)
 
     def _understand(self, item, bulletin):
@@ -130,8 +152,15 @@ class Readers:
     def read_press(self):
         """The new articles of every outlet. Only what they say about a road is kept."""
         now = self.clock.now()
-        for article in self.press.read_all(now, self.store.has_article):
-            self.store.add_article(article)
+        at_once = now - (self.status["press"]["read_at"] or 0) < CATCH_UP
+
+        def each(articles):
+            for article in articles:
+                self.store.add_article(article)
+            if at_once and any(article["claims"] for article in articles):
+                self._think()
+
+        self.press.read_all(now, self.store.has_article, each)
         good = sum(1 for answer in self.press.answers.values() if not answer["error"])
         self.status["press"]["detail"] = f"Respondieron {good} de {len(OUTLETS)} medios."
         if good < len(OUTLETS) / 2:
@@ -162,7 +191,8 @@ class Readers:
             found.append({**rain, "id": number, "code": code, "asked_at": now})
         if tried and failed == tried:
             raise OSError("no station answered")
-        self.stations, self.edition = found, self.edition + 1
+        self.stations = found
+        self._new_edition()
         self.store.keep("stations", now, found)
 
     def read_forecast(self):
@@ -175,7 +205,7 @@ class Readers:
 
     def read_rivers(self):
         self.flows = self.trips.rivers.parse(self.fetch(self.trips.rivers.url))
-        self.edition += 1
+        self._new_edition()
         self.store.keep("rivers", self.clock.now(), self.flows)
 
     def _due(self, key, now, hurry):
@@ -184,16 +214,21 @@ class Readers:
 
     def check(self, *keys):
         """Read some sources now or, without names, the ones whose time has come."""
-        with self._busy:
-            now, hurry = self.clock.now(), self.hurry()
-            keys = keys or [k for k in self.sources if self._due(k, now, hurry)]
-            for key in keys:
-                self._attempt(key)
-            if {"instagram", "press", "bulletins"} & set(keys):
-                try:
-                    self.news()
-                except Exception:  # a text that nobody could imagine must not stop the readers
-                    log.exception("the news could not be put together")
+        now, hurry = self.clock.now(), self.hurry()
+        for key in keys or [k for k in self.sources if self._due(k, now, hurry)]:
+            self._read(key)
+
+    def _read(self, key):
+        with self._busy[next(lane for lane, keys in LANES.items() if key in keys)]:
+            self._attempt(key)
+        if key in VOICES:
+            self._think()
+
+    def _think(self):
+        try:
+            self.news()
+        except Exception:  # a text that nobody could imagine must not stop the readers
+            log.exception("the news could not be put together")
 
     def state(self):
         """When each source was last read. The page tells which one is late: without it, silence says even less."""
@@ -209,12 +244,28 @@ class Readers:
     def run(self):
         if self.trips.forecast_codes() - set(self.hours):  # the roads changed since the forecast was kept
             self._next["forecast"] = 0
+        lanes = {}
         while not self._stop.is_set():
+            for name in LANES:
+                if name not in lanes or not lanes[name].is_alive():
+                    lanes[name] = threading.Thread(target=self._watch, args=(name,), name=name, daemon=True)
+                    lanes[name].start()
             try:
-                self.check()
                 self.store.drop_reports(self.clock.now() - reports.LIFE)
                 self.store.drop_readings(self.clock.now() - LOG_LASTS)
                 self.store.drop_articles(self.clock.now() - ARTICLES_LAST)
+            except Exception:  # whatever happens, it tries again
+                log.exception("what is old could not be thrown away")
+            self._stop.wait(TIDY)
+
+    def _watch(self, lane):
+        """One lane, for ever."""
+        while not self._stop.is_set():
+            try:
+                now, hurry = self.clock.now(), self.hurry()
+                for key in LANES[lane]:
+                    if key in self.sources and self._due(key, now, hurry):
+                        self._read(key)
             except Exception:  # whatever happens, it tries again
                 log.exception("the readers stumbled")
             self._stop.wait(TICK)

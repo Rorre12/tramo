@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS notices (
     status TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     published_at REAL NOT NULL, expires_at REAL NOT NULL, confirmed_at REAL NOT NULL,
     withdrawn REAL NOT NULL DEFAULT 0,  -- when
-    extra TEXT NOT NULL DEFAULT '{}');  -- the media that say it, and whether it was published by itself
+    extra TEXT NOT NULL DEFAULT '{}');  -- who says it, whether it was published by itself and what is known of the case
 CREATE TABLE IF NOT EXISTS drafts (
     id INTEGER PRIMARY KEY, key TEXT UNIQUE NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL,
     title TEXT NOT NULL, text TEXT NOT NULL, published_at REAL NOT NULL,
@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS kept (name TEXT PRIMARY KEY, read_at REAL NOT NULL, v
 CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY, source TEXT NOT NULL, at REAL NOT NULL, seconds REAL NOT NULL, error TEXT);
 """
+
+
+# voices: who says it. auto: nobody reviewed it. working: people are clearing the road. vague: only the stretch is known
+EXTRA = ("voices", "auto", "working", "vague", "causes", "sites", "codes")
 
 
 class Store:
@@ -74,13 +78,14 @@ class Store:
 
     def _notices(self, sql, *values):
         """Each one with its `voices`, the media that say it, and `auto`, whether nobody reviewed it."""
-        return [{"voices": [], "auto": False, **json.loads(row.pop("extra")), **row} for row in self._read(sql, *values)]
+        return [{"voices": [], "auto": False, "working": False, "vague": False, "causes": [], "sites": [], "codes": [], **json.loads(row.pop("extra")), **row}
+                for row in self._read(sql, *values)]
 
     def add_notice(self, notice, event=None):
         with self._lock, self._db:
             columns = ("section", "km_from", "km_to", "status", "text", "source", "url",
                        "published_at", "expires_at", "confirmed_at")
-            extra = json.dumps({key: notice[key] for key in ("voices", "auto") if notice.get(key)}, ensure_ascii=False)
+            extra = json.dumps({key: notice[key] for key in EXTRA if notice.get(key)}, ensure_ascii=False)
             new = self._db.execute(
                 f"INSERT INTO notices (event, extra, {', '.join(columns)}) VALUES (?, ?{', ?' * len(columns)})",
                 (event, extra, *(notice[c] for c in columns))).lastrowid
@@ -90,6 +95,17 @@ class Store:
 
     def notice(self, notice_id):
         return next(iter(self._notices("SELECT * FROM notices WHERE id = ?", notice_id)), None)
+
+    def back(self, notice_id, voices):
+        """Others say the same: only the list of who says it changes."""
+        with self._lock, self._db:
+            extra = json.loads(self._db.execute("SELECT extra FROM notices WHERE id = ?", (notice_id,)).fetchone()["extra"])
+            self._db.execute("UPDATE notices SET extra = ? WHERE id = ?", (json.dumps({**extra, "voices": voices}, ensure_ascii=False), notice_id))
+
+    def mark(self):
+        """It changes when there is something new to think about: what somebody says of a road, or a notice."""
+        return tuple(self._read("SELECT (SELECT MAX(rowid) FROM articles WHERE claims != '[]') AS said, (SELECT MAX(id) FROM notices) AS last, "
+                                "(SELECT SUM(withdrawn) FROM notices) AS gone, (SELECT read_at FROM kept WHERE name = 'alone') AS alone")[0].values())
 
     def withdraw(self, notice_id, now):
         self._write("UPDATE notices SET withdrawn = ? WHERE id = ?", now, notice_id)
@@ -191,7 +207,8 @@ class Store:
         self._write("DELETE FROM settled WHERE article NOT IN (SELECT key FROM articles)")
 
     def settle(self, claims, notice=None, draft=None):
-        """These claims, [(article, number), ...], are already in a notice or wait for the editor in a draft."""
+        """These claims, [(article, number), ...], are already in a notice or wait for the editor in a draft. Without
+        either, there is nothing to do with them."""
         with self._lock, self._db:
             self._db.executemany("INSERT INTO settled VALUES (?, ?, ?, ?) ON CONFLICT (article, number) DO UPDATE SET "
                                  "notice = coalesce(excluded.notice, notice), draft = coalesce(excluded.draft, draft)",

@@ -65,7 +65,7 @@ def check(draft, trips, now):
         raise Rejected(str(error)) from None
     return {**{k: draft[k] for k in ("section", "km_from", "km_to", "status", "source", "published_at")},
             "text": draft["text"].strip(), "url": draft["url"].strip(), "voices": draft.get("voices") or [], "auto": bool(draft.get("auto")),
-            "expires_at": expires_at, "confirmed_at": now}
+            "expires_at": expires_at, "confirmed_at": now, **{key: draft[key] for key in ("working", "vague", "causes", "sites", "codes") if draft.get(key)}}
 
 
 def spot(notice):
@@ -90,7 +90,7 @@ def public(notice, trips, now):
     """A notice as the web page and the API show it."""
     keep = ("id", "event", "section", "km_from", "km_to", "status", "text", "url",
             "published_at", "expires_at", "confirmed_at")
-    return {**{k: notice[k] for k in keep}, "source": says(notice), "auto": notice["auto"],
+    return {**{k: notice[k] for k in keep}, "source": says(notice), "auto": notice["auto"], "working": notice["working"], "vague": notice["vague"],
             "voices": [{"name": v["name"], "url": v["url"]} for v in notice["voices"]],
             "source_id": notice["source"], "status_text": STATUSES[notice["status"]],
             "where": trips.where(*spot(notice)), "expired": notice["expires_at"] <= now}
@@ -104,6 +104,25 @@ def worst_of(sections, events):
             "events": [e["event"] for e in found]}
 
 
+def on_screen(store, trips, now):
+    """The events that are shown: [(its notices, the newest first, and its pieces of road), ...]"""
+    found = []
+    for history in store.events():
+        latest = history[0]
+        if now >= latest["expires_at"] + (0 if latest["status"] == "open" else UNCONFIRMED_FOR):
+            continue
+        try:
+            found.append((history, trips.cover(*spot(latest))))
+        except UnknownPlace:  # the road data was rebuilt while this notice was alive
+            log.error("notice %s is on a road that no longer exists: %s", latest["id"], latest["section"])
+    return found
+
+
+def steps(history):
+    """The notices of an event without the ones that only repeat the one before: the way of a case, step by step."""
+    return [n for i, n in enumerate(history) if i == len(history) - 1 or not i or (n["status"], n["text"]) != (history[i + 1]["status"], history[i + 1]["text"])]
+
+
 def board(store, trips, now):
     """Events on screen and the state of every trip that has one.
 
@@ -111,19 +130,9 @@ def board(store, trips, now):
     confirmation.
     """
     events = []
-    for history in store.events():
-        latest = history[0]
-        if now >= latest["expires_at"] + UNCONFIRMED_FOR:
-            continue
-        shown = public(latest, trips, now)
-        over = latest["status"] == "open"
-        if over and shown["expired"]:
-            continue
-        try:
-            pieces, far = trips.cover(*spot(latest)), None
-        except UnknownPlace:  # the road data was rebuilt while this notice was alive
-            log.error("notice %s is on a road that no longer exists: %s", latest["id"], latest["section"])
-            continue
+    for history, pieces in on_screen(store, trips, now):
+        latest, far = history[0], None
+        shown, over = public(latest, trips, now), latest["status"] == "open"
         if latest["status"] == "closed":
             far = trips.reach.after(pieces)
             if far:  # here the largest ones; all of them go together at the end
@@ -131,7 +140,7 @@ def board(store, trips, now):
         events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
                        "trips": trips.crossing(s for s, *_ in pieces), **trips.place(*spot(latest)),
                        "reach": far,
-                       "history": [public(n, trips, now) for n in history[1:]]})
+                       "history": [public(n, trips, now) for n in steps(history)[1:]]})
     states = {}
     for trip in {t for e in events for t in e["trips"]}:
         states[trip] = worst_of(trips.by_id[trip]["routes"][0], events)
@@ -181,7 +190,7 @@ def message(notice, trips, mine, replay=False, events=()):
               f"Lo dice: {says(notice)}, {spoken_time(notice['published_at'])}",
               *(dict.fromkeys(v["url"] for v in notice["voices"]) or [notice["url"]])]
     if notice["auto"]:
-        lines.append(f"Tramo lo publicó solo, {'porque varias fuentes dicen lo mismo' if len(notice['voices']) > 1 else 'con lo que publicó la autoridad'}.")
+        lines.append(f"Tramo lo publicó solo, {'porque varias fuentes dicen lo mismo' if notice['source'] == 'press' else 'con lo que publicó la autoridad'}.")
     if notice["status"] != "open":
         lines.append(f"Vale hasta: {spoken_time(notice['expires_at'])}")
     if notice["status"] == "closed":
