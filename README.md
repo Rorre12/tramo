@@ -6,13 +6,37 @@
 
 **Use it: [tramo-production.up.railway.app](https://tramo-production.up.railway.app)** · Telegram: [@tramo_chiapas_bot](https://t.me/tramo_chiapas_bot)
 
-The page speaks Spanish and English. Built for Cosmo Hacks 2026 (19 December 2026 to 18 January 2027). Work in progress.
+The page speaks Spanish and English. Built for Cosmo Hacks 2026 (19 December 2026 to 18 January 2027), College/University division.
+
+![The replay of 8 December 2026 on a phone: no notices at 8:00 a.m., the full closure at km 86+400 at 8:30 a.m., the same closure on the map with the other way, and one lane open at 8:30 p.m.](docs/replay.jpg)
+
+## In one minute
+
+- **The problem:** the closure of a road comes out as a post on a social network, with a kilometre that few people can place. Whoever is about to travel finds out late, or on the road.
+- **What Tramo does:** you follow your *trip*. It tells you if a notice touches it, who says it, where it is on the map, which way avoids it and what rain you meet at the hour you pass.
+- **What it never does:** say that a road is open because nobody spoke. "No notices" is not "open".
+- **Try it:** open [the replay of 8 December](https://tramo-production.up.railway.app/8-de-diciembre/cierre/#pichucalco) and touch 8:00 a.m., 8:30 a.m. and 8:30 p.m. Then choose [a trip of today](https://tramo-production.up.railway.app). There is nothing to install and no account.
+
+```mermaid
+flowchart LR
+  A[Civil Protection<br>Instagram and bulletins] --> D{Same event?<br>Who says it?}
+  B[26 news outlets] --> D
+  E[A person, from the panel<br>or Telegram] --> D
+  D -->|clear enough| N[Notice with its source,<br>its place and its expiry]
+  D -->|not clear| Q[Waits, and Tramo<br>looks for who confirms it]
+  N --> W[Page and map]
+  N --> T[Telegram]
+  S[Weather service, SMN] --> W
+  S --> T
+```
+
+![A trip of today from Tuxtla to San Cristóbal on a computer: the profile of the road, the hour of departure, the rain and one line for each subject.](docs/desktop.jpg)
 
 ## Why
 
 On 8 December 2026 federal highway 195 collapsed between Pichucalco and Ixtacomitán, Chiapas. At 8:20 a.m. the state Civil Protection agency announced a full closure at "km 86+400", on Facebook. A student about to travel had to find that post, know that it was their road, and know where km 86+400 is.
 
-Tramo will let students follow a *route* instead of a page: the official notice first, with its source, its time and its place on the map.
+Tramo lets students follow a *route* instead of a page: the official notice first, with its source, its time and its place on the map.
 
 ## What works today
 
@@ -29,7 +53,7 @@ Tramo will let students follow a *route* instead of a page: the official notice 
 - **A message before you leave.** Choose the day and the hour on the page or in the bot, and it writes to you the evening before or an hour before: the notices, the rain and the landslide zones of your way at that hour. It always writes, also when there is nothing to tell or when a source could not be read, because a silence must not look like good news. If a new notice comes out while you are on the road, it reaches you.
 - **What the way is like.** How high it climbs, the longest way down, where night falls and how cold or warm it gets at the hour you pass. If something matters, it goes first: bring a sweater, bring water, night falls on you.
 - **A drive along the profile.** The van moves with a physics engine: suspension, weight and a motor that has to climb the real slopes, as they are drawn.
-- **"It seems that the road is open again."** Civil Protection rarely announces the end of a closure. When a notice reaches somebody on Telegram, it brings one question: did you go by, and how is it? With two travellers who say the same, or if the cars that were stopped at that point move again in TomTom's traffic data, the page says what it seems, who says it and that it is not official. It never changes the state of the road: it makes Tramo read the news more often, and one voice less of the media is enough to end the case. The traffic needs a free key, and we have not connected it yet nor checked how much of Chiapas it covers.
+- **"It seems that the road is open again."** Civil Protection rarely announces the end of a closure. When a notice reaches somebody on Telegram, it brings one question: did you go by, and how is it? With two travellers who say the same, or if the cars that were stopped at that point move again in TomTom's traffic data, the page says what it seems, who says it and that it is not official. It never changes the state of the road: it makes Tramo read the news more often, and one voice less of the media is enough to end the case. TomTom gave data at 23 of the 24 points of these roads where we tried it, on 24 December 2026. We have not seen it act on a real closure yet.
 - **Notices with their source.** Each one has a link to an official post, or to every outlet that quotes the authority, its time and an expiry. A trip without notices says so, and never says "open". An expired closure becomes "unconfirmed", not "open".
 - **Civil Protection opens, changes and ends each notice.** The agency posts its urgent closures on Facebook, which does not allow programs to read it, and also on Instagram, where Meta's official API does. Tramo reads those posts about every 45 seconds, every 30 while something is happening, and more slowly if Meta's limit gets close. Each notice is a case with its steps: a tree fell, they are taking it away, the hill came down, one lane is open, the road is free. One post is enough for each step, also for the last one. If a post does not say the exact place, Tramo takes it from an outlet that tells the same event, and until then the notice says that the exact point is not known.
 - **The media confirm and complete.** Tramo asks 26 outlets what is new every two minutes (22 of the region and 4 national ones, among them the page where N+ copies the reports of the highway police with their kilometre and hour) and every fifteen the bulletins of Civil Protection. Who tells the same as a notice is named in it, with a link. If Civil Protection has said nothing, two independent outlets are enough if one quotes an authority, or three without it. What is not that clear waits in the panel, without interrupting anybody, and for four hours Tramo looks for who confirms it every minute. A notice that nobody confirms in 12 hours says so, and three days later it goes away. [How it works](#how-it-knows-that-two-texts-are-the-same-notice).

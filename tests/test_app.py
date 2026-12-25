@@ -987,11 +987,11 @@ class WholeJourney(unittest.TestCase):
                 self._stop.wait()
 
         store = Store(":memory:")
-        readers = Idle(store, TRIPS, Clock(), posts=lambda: {})
+        readers = Idle(store, TRIPS, Clock(), posts=lambda: {}, flow=lambda lon, lat: {})  # as if everything were connected
         with TestClient(create_app(store, "", readers=readers, use_telegram=False, trips=TRIPS)) as web:
             well = web.get("/api/health")
             self.assertEqual((well.status_code, well.json()["parts"]), (200, {"database": True, "readers": True}))
-            self.assertEqual(set(well.json()["sources"]), {"instagram", "forecast", "bulletins", "stations", "fronts", "rivers", "press"})
+            self.assertEqual(set(well.json()["sources"]), {"instagram", "forecast", "bulletins", "stations", "fronts", "rivers", "press", "traffic"})
             readers.stop()
             for thread in threading.enumerate():
                 if thread.name == "readers":
