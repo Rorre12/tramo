@@ -98,7 +98,7 @@ class Posts(unittest.TestCase):
         self.assertTrue(self.desk.hunting())
         self.clock.time += HOUR
         done, (event,) = self.media("Cierre total por inundación en el kilómetro 70 de la carretera Pichucalco-Teapa, informó Protección Civil.")
-        self.assertEqual((done, event["vague"], event["km_from"], event["km_to"]), (["renew"], False, 70, None))
+        self.assertEqual((done, event["vague"], event["km_from"], event["km_to"]), (["complete"], False, 70, None))
         self.assertIn("El lugar exacto lo da Alerta Chiapas.", event["text"])
         self.assertEqual(event["source"], "Protección Civil Chiapas")
 
@@ -174,8 +174,62 @@ class Posts(unittest.TestCase):
         self.says(CLOSED)
         self.clock.time += HOUR
         done, (event,) = self.media("Un hundimiento tiene cerrado el km 86+400 entre Pichucalco e Ixtacomitán, dijo Protección Civil.")
-        self.assertEqual((done, [v["name"] for v in event["voices"]]), ([], ["Protección Civil Chiapas", "Alerta Chiapas"]))
-        self.assertEqual(len(self.to(1)), 1)
+        self.assertEqual((done, [v["name"] for v in event["voices"]]), (["backed"], ["Protección Civil Chiapas", "Alerta Chiapas"]))
+        self.assertEqual(len(self.to(1)), 1)  # who travels already knows it
+        self.assertIn("Alerta Chiapas dice lo mismo. Cierre total", self.to(7)[-1])
+        done, _ = self.media("Sigue cerrada por un hundimiento la carretera en el km 86+400 entre Pichucalco e Ixtacomitán, informó Protección Civil.", "orbe")
+        self.assertEqual((done, len(self.to(7))), ([], 2))  # one more says nothing new
+
+    def test_the_first_real_case(self):
+        """25 December 2026: only a landmark that no map has, and an outlet that tells the rest twelve minutes later."""
+        event, = self.says("🚧 Cierre total en la carretera Pichucalco–Solosuchiapa, a la altura de Rancho de Don Germán, por un derrumbe. Eviten la zona.")
+        self.assertEqual((event["status"], event["vague"], event["near"], event["where"]), ("closed", True, "Rancho de Don Germán", "Federal 195, entre Pichucalco y Solosuchiapa"))
+        self.assertEqual(event["text"], "Cierre total por un derrumbe, cerca de Rancho de Don Germán, según Protección Civil Chiapas. Todavía no se sabe el punto exacto.")
+        self.assertIsNone(event["reach"])  # to close 24 km would leave far who is not
+        self.assertEqual(self.desk.shut(), {})  # and the traffic of its middle says nothing
+        first = self.to(1)[-1]
+        self.assertIn("Sin hora de reapertura", first)
+        self.assertNotIn("Vale hasta", first)
+        self.clock.time += HOUR / 5
+        done, (event,) = self.media("Un cerro se vino abajo y dejó bloqueada la carretera Pichucalco–Solosuchiapa, a la altura del rancho conocido como Don Germán. "
+                                    "Todavía se escuchan ruidos, lo que hace temer nuevos desprendimientos, dijo Protección Civil. Ya hay maquinaria pesada en el lugar, pero los trabajos "
+                                    "para retirar las rocas fueron programados para las primeras horas de mañana. Queda prohibido cruzar con vehículos e incluso a pie.", "diario")
+        self.assertEqual((done, event["working"], event["vague"], len(event["history"])), (["complete"], False, True, 1))
+        self.assertIn("Diario de Chiapas agrega que no se puede cruzar ni a pie, puede caer más material y la limpieza empezaría el 9 de diciembre temprano.", event["text"])
+        self.assertEqual([v["name"] for v in event["voices"]], ["Protección Civil Chiapas", "Diario de Chiapas"])
+        self.assertEqual((event["published_at"], event["heard_at"]), (NOW, NOW + HOUR / 5))
+        self.assertEqual((len(self.to(1)), len(self.to(7))), (2, 2))
+        self.assertTrue(self.to(1)[-1].startswith("Ya hay más información de este aviso."))
+        self.assertTrue(self.to(7)[-1].startswith("Ya tengo más información. Cierre total: Federal 195"))
+        self.assertEqual(self.desk.gather(), [])
+        read = self.store.articles(0)  # with new road data everything is read again, and this is still the same case
+        self.store.drop_articles(float("inf"))
+        for article in read:
+            self.store.add_article(article)
+        self.assertEqual((self.desk.gather(), len(self.store.events()), len(self.to(1))), ([], 1, 2))
+        self.store.toggle(2, "pichucalco")
+        self.bot._tell_now(2, "pichucalco")
+        self.assertNotIn("Ya hay más información", self.to(2)[-1])  # for who arrives now it is the first one
+        self.clock.time += 10 * HOUR  # what Civil Protection says after it still decides
+        event, = self.says("✅ Reabierta la circulación en la carretera Pichucalco–Solosuchiapa.", -(self.clock.time - NOW) / HOUR)
+        self.assertEqual((event["status"], event["text"]), ("open", "Volvió a haber paso, según Protección Civil Chiapas."))
+
+    def test_the_article_of_a_name_is_kept(self):
+        self.assertEqual("La Ventana", claims.spelled("ventana", "Caída de rocas a la altura de La Ventana."))
+        self.assertEqual("Rancho San José", claims.spelled("rancho san jose", "Un derrumbe cerca del rancho San José."))
+        self.assertEqual("Ventana", claims.spelled("ventana", "DERRUMBE A LA ALTURA DE LA VENTANA"))
+
+    def test_what_else_a_text_warns_of(self):
+        def kinds(text, hour=20):
+            return [n["kind"] + n.get("day", "")[-3:] for n in claims.notes(text, NOW - 9 * HOUR + hour * HOUR)]
+        for text, found in (("Queda prohibido el paso de vehículos y a pie.", ["foot"]), ("No se puede pasar en auto, solo a pie.", []), ("La gente cruza a pie.", []),
+                            ("Hay riesgo de nuevos deslizamientos.", ["falling"]), ("Se descarta riesgo de nuevos derrumbes.", []), ("Trabajan para evitar nuevos derrumbes.", []),
+                            ("La limpieza iniciará a primera hora.", ["later-09"]), ("Las labores se reanudarán a primera hora de hoy.", ["later-08"]),
+                            ("Desde las primeras horas iniciaron los trabajos de limpieza.", []), ("El festival iniciará a primera hora.", [])):
+            with self.subTest(text):
+                self.assertEqual(kinds(text), found)
+        self.assertEqual(kinds("La limpieza iniciará a primera hora.", 5), ["later-08"])
+        self.assertEqual(claims.spelled("rancho san jose", "Cerca del Rancho San José hay un derrumbe"), "Rancho San José")
 
     def test_nobody_says_anything_more(self):
         self.says(CLOSED)

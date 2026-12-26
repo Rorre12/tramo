@@ -276,12 +276,17 @@ class Newsroom:
     def tell(self, what, item):
         """What Tramo did by itself, or what it asks, to every editor."""
         if what == "publish":
-            links = "\n".join(dict.fromkeys(v["url"] for v in item["voices"]))
+            links = "\n".join(dict.fromkeys(v["url"] for v in item["voices"]) or [item["url"]])
             text, keyboard = (f"{self._summary('Lo publiqué solo', item)}\n\n{f"Lo comprobé con {len(item['voices'])} fuentes distintas" if len(item['voices']) > 1 else 'Lo dice la autoridad y falta el punto exacto: lo sigo buscando' if item['vague'] else 'Lo dice la autoridad, con el lugar exacto'}:\n{links}",
+                              keys([("Retirar por error", f"wd:ask:{item['id']}")]))
+        elif what in ("complete", "backed"):
+            links = "\n".join(dict.fromkeys(v["url"] for v in item["voices"]))
+            title = "Ya tengo más información" if what == "complete" else f"{item['voices'][-1]['name']} dice lo mismo"
+            text, keyboard = (f"{self._summary(title, item)}\n\n{'Sigo buscando el punto exacto. ' if item['vague'] else ''}Lo que leí:\n{links}",
                               keys([("Retirar por error", f"wd:ask:{item['id']}")]))
         else:
             text, keyboard = self.question(item)
-        quiet = what != "publish" and not NIGHT[0] <= local(self.now()).hour < NIGHT[1]
+        quiet = what == "backed" or what != "publish" and not NIGHT[0] <= local(self.now()).hour < NIGHT[1]
         for editor in self.store.editors():
             try:
                 self.bot._say(editor["chat"], text, keyboard, quiet=quiet)

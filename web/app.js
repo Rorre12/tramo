@@ -11,8 +11,8 @@ import { canSave, createSaved, grow, savedText } from './saved.js'
 import { createScene } from './scene.js'
 import { tastes } from './settings.js'
 import { gapText, signalRails, signalText } from './signal.js'
-import { RAIN, heightAt, isDark, kmOfEvent, nature, passing, prepare, risks, strength } from './way.js'
-import { VERBATIM, english, heard, t } from './words.js'
+import { RAIN, beyond, heightAt, isDark, kmOfEvent, nature, passing, prepare, risks, strength } from './way.js'
+import { VERBATIM, english, heard, rest as plain, t } from './words.js'
 
 const $ = id => document.getElementById(id)
 if (english) { // what the page says before this program starts
@@ -196,6 +196,8 @@ const rank = m => Object.keys(IN_A_DAY).find(word => m.warning.includes(word)), 
 const measured = () => (way.measured ?? []).filter(s => board.now - s.at < 2700), raining = () => measured().filter(s => s.hour_mm > 0).sort((a, b) => b.hour_mm - a.hour_mm)
 const listOf = names => names.length < 2 ? names[0] : names.slice(0, -1).join(', ') + (english ? ' and ' : /^h?i(?!e)/i.test(names.at(-1)) ? ' e ' : ' y ') + names.at(-1)
 const noon = date => Date.parse(date + 'T12:00:00-06:00') / 1000, shortDate = date => date === dateOf(board.now) ? t`hoy` : shortDay(noon(date)), ofDay = date => date === dateOf(board.now) ? t`de hoy` : t`del ${shortDay(noon(date))}`
+/** The closure that this other way avoids: whoever takes it has to know why. */
+const avoided = () => way.kind === 'detour' ? eventsOf(trip.ways[0]).find(e => e.status === 'closed') : null
 const eventsOf = way => way.events.map(id => board.events.find(e => e.event === id)).filter(Boolean)
 
 /** A name that does not fit in one line takes the two. */
@@ -209,8 +211,11 @@ function header() {
   $('title').textContent = t`De ${startName(trip)} a ${trip.name}`
   put($('where'), el('span', {}, el('small', {}, t`De ${startName(trip)} a` + ' '), el('b', {}, trip.name)), icon('down', 22))
   long()
-  put($('ways'), trip.ways.length > 1 ? trip.ways.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
+  const shut = trip.ways[0].state === 'closed', list = shut ? [...trip.ways].sort((a, b) => (b.kind === 'detour') - (a.kind === 'detour')) : trip.ways // first the one that can be taken
+  put($('ways'), trip.ways.length > 1 ? list.map(w => el('button', { type: 'button', class: w.kind === 'detour' ? 'detour' : '', 'aria-pressed': String(w === way), onclick: () => take(w) },
     w.kind === 'detour' ? icon('sign', 18) : w.state === 'none' ? null : el('span', { class: `dot ${w.state}` }, icon(w.state, 14), el('span', { class: 'sr' }, STATE[w.state])), `${heard(w.name)} `, el('span', {}, duration(w.minutes)))) : [])
+  const mine = $('ways').querySelector('[aria-pressed=true]')
+  if (mine) $('ways').scrollLeft = list[0] === way ? 0 : mine.offsetLeft - $('ways').offsetLeft - 14
 }
 /** Tells the landscape where there are words, so that they can always be read, and buttons, so that the sun does not go behind. */
 function written() {
@@ -230,18 +235,19 @@ function place(event) {
 }
 /** Two answers, always in the same place: how the road is and what weather waits on it. */
 function phrase() {
-  const box = $('say'), events = eventsOf(way), worst = events.find(e => e.state === way.state), told = worst ? null : way.said?.[0], option = hours.option(chosen)
-  const key = trip.id + way.name + way.state + (told?.url ?? '')
+  const box = $('say'), events = eventsOf(way), worst = events.find(e => e.state === way.state), dodged = worst ? null : avoided(), told = worst || dodged ? null : way.said?.[0], option = hours.option(chosen)
+  const key = trip.id + way.name + way.state + (told?.url ?? '') + (dodged ? dodged.event + dodged.state : '')
   if (box.dataset.key !== key) {
     box.dataset.key = key; box.className = `say ${way.state}`
     put(box, worst ? el('button', { type: 'button', class: `state ${way.state}`, onclick: () => open(worst) }, icon(way.state, 26), el('span', {}, el('b', {}, STATE[way.state]), el('small', {}, `${heard(worst.source)}, ${when(worst.published_at, board.now).replace(/ (?=[ap]\.m\.)/, '\u00a0')}`)), icon('right', 20))
+      : dodged ? el('button', { type: 'button', class: `state ${dodged.state}`, onclick: () => open(dodged) }, icon(dodged.state, 26), el('span', {}, el('b', {}, STATE[dodged.state]), el('small', {}, t`${heard(trip.ways[0].name)}, el camino de siempre`)), icon('right', 20))
       : told ? el('button', { type: 'button', class: 'state warns', onclick: () => reveal('fold-civil') }, icon('shield', 26), el('span', {}, el('b', {}, t`Reportan daños`), el('small', {}, `Protección Civil, ${shortDate(told.date)}`)), icon('right', 20)) : null,
       el('h2', {}), el('p', {}), el('button', { type: 'button', class: 'air-card', onclick: () => reveal(stormy(hours.leaving) ? 'fold-front' : 'fold-towns') }, icon('sun', 22), el('span', {}, el('b', {}), el('small', {}))))
     if (!calm.matches) [...box.children].forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(14px)' }, { opacity: 1, transform: 'none' }], { duration: 420, delay: 80 * i, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }
   const title = box.querySelector('h2'), line = box.querySelector('p')
-  if (worst) swap(title, ...place(worst)); else swap(title, told ? t`En caminos de ${listOf(told.towns)}` : t`Sin avisos`)
-  swap(line, lost ? t`Sin conexión. Esto se leyó ${dot(when(board.read, board.now))} No sabemos qué pasó después.` : worst ? worst.sign ? dot(heard(worst.sign.text)) : '' : unread().bulletins || (told ? t`No dice cómo está el camino ahora.` : way.kind === 'detour' ? t`No sabemos cómo está hoy este otro camino.` : t`Eso no confirma que esté abierta.`))
+  if (worst) swap(title, ...place(worst)); else swap(title, dodged ? t`Ve ${heard(way.name)[0].toLowerCase() + heard(way.name).slice(1)}` : told ? t`En caminos de ${listOf(told.towns)}` : t`Sin avisos`)
+  swap(line, lost ? t`Sin conexión. Esto se leyó ${dot(when(board.read, board.now))} No sabemos qué pasó después.` : worst ? worst.sign ? dot(heard(worst.sign.text)) : '' : unread().bulletins || (told ? t`No dice cómo está el camino ahora.` : dodged ? dodged.expired ? t`No sabemos si el camino de siempre sigue cerrado, ni cómo está este.` : t`Evita el cierre. No sabemos cómo está hoy este otro camino.` : way.kind === 'detour' ? t`No sabemos cómo está hoy este otro camino.` : t`Eso no confirma que esté abierta.`))
   line.classList.toggle('lost', lost); if (lost && !line.querySelector('svg')) line.prepend(icon('offline', 17))
 
   const card = box.querySelector('.air-card'), [main, more] = card.querySelectorAll('b, small'), level = option ? strength(option.rain_mm) : 0, storm = stormy(hours.leaving)
@@ -271,7 +277,7 @@ function fold(key, name, title, brief, ...content) {
 const listed = days => days.map(d => onDay(dayWord(noon(d), board.now))).join(english ? ' and ' : ' y ')
 const capital = text => text[0].toUpperCase() + text.slice(1)
 function fill() {
-  const events = eventsOf(way), reports = board.reports.filter(r => r.trip === trip.id), front = board.front, missing = Object.values(unread()).filter(Boolean), times = trip.ways.map(w => w.minutes)
+  const dodged = avoided(), events = dodged ? [dodged, ...eventsOf(way).filter(e => e !== dodged)] : eventsOf(way), reports = board.reports.filter(r => r.trip === trip.id), front = board.front, missing = Object.values(unread()).filter(Boolean), times = trip.ways.map(w => w.minutes)
   const rivers = (way.rivers ?? []).filter(r => r.days.some(d => d >= dateOf(board.now)))
   put($('body'),
     missing.length ? el('section', { class: 'notice unread' }, el('h2', {}, icon('offline', 22), t`Nos falta información`), ...missing.map(text => el('p', {}, text))) : null,
@@ -309,7 +315,7 @@ function acts(moment) {
   const box = $('acts')
   if (!box) return
   const later = moment - board.now >= 3600, [bell, take, pass] = [...box.children].map(b => b.querySelector('small'))
-  swap(bell, later ? t`antes de salir` : t`si hay un cierre`); swap(take, saved.at(trip.id) ? t`ya guardado` : t`sin señal`); swap(pass, eventsOf(way).length ? t`este aviso` : t`a quien viaja`)
+  swap(bell, later ? t`antes de salir` : t`si hay un cierre`); swap(take, saved.at(trip.id) ? t`ya guardado` : t`sin señal`); swap(pass, eventsOf(way).length || avoided() ? t`este aviso` : t`a quien viaja`)
   take.parentNode.classList.toggle('done', Boolean(saved.at(trip.id)))
 }
 const card = $('card')
@@ -345,7 +351,7 @@ function askSave() {
 }
 /** A picture for the chat. If there is a notice, it is about the notice. */
 async function askShare() {
-  const events = eventsOf(way), event = events.find(e => e.state === way.state) ?? null, about = { board, trip, way, leaving: hours.leaving, event }
+  const events = eventsOf(way), event = events.find(e => e.state === way.state) ?? avoided() ?? null, about = { board, trip, way, leaving: hours.leaving, event }
   const { addressOf, drawCard, isLocal, leavingText, shareText } = await import('./share.js')
   const picture = el('canvas', { class: 'picture', role: 'img', 'aria-label': shareText(about) }), wa = text => 'https://wa.me/?text=' + encodeURIComponent(text), link = addressOf(board, trip), name = `tramo-${trip.id}.png`
   const main = el('button', { type: 'button', class: 'main', disabled: true }, icon('send', 20), el('span', {}, t`Compartir la imagen`)), copy = el('button', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(link); copy.lastChild.textContent = t`Copiado` } catch { copy.lastChild.textContent = link } } }, icon('out', 18), el('span', {}, t`Copiar`))
@@ -386,11 +392,13 @@ function civil() {
 const roughly = x => { const step = x < 20 ? 1 : x < 50 ? 5 : 10; return number(Math.round(x / step) * step) }
 /** Who says it: the authority or, if the media quote it, a link to each one. */
 const sources = e => e.voices?.length ? e.voices.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.name)]) : [link(e.url, heard(e.source))]
+/** An authority says that a road is closed and almost never until when: the hour at which a notice expires is ours, and is not the one of the road. */
+const untilWhen = e => e.state === 'closed' ? t`Sin hora de reapertura.` + ' ' : ['one_lane', 'caution'].includes(e.state) ? t`Nadie ha dicho cuándo termina.` + ' ' : ''
 function notice(e) {
   const far = e.reach?.paved.places ? e.reach.paved : e.reach?.any
-  return el('section', { class: `notice ${e.state}`, id: 'notice-' + e.event }, el('h2', {}, icon(e.state, 22), STATE[e.state]), el('p', {}, el('b', {}, heard(e.where))), el('p', e.auto ? {} : VERBATIM, e.auto ? heard(e.text) : e.text),
+  return el('section', { class: `notice ${e.state}`, id: 'notice-' + e.event }, el('h2', {}, icon(e.state, 22), STATE[e.state]), el('p', {}, el('b', {}, heard(e.where))), el('p', e.auto ? {} : VERBATIM, e.auto ? plain(e.text) : e.text),
     e.sign ? el('p', { class: 'seems' }, icon('said', 18), el('span', {}, el('b', {}, dot(heard(e.sign.text)) + ' '), heard(e.sign.by))) : null,
-    el('p', { class: 'until' }, (e.expired ? t`Venció ${dot(when(e.expires_at, board.now))}` : t`Vale hasta ${dot(when(e.expires_at, board.now))}`) + ' ', ...sources(e), `, ${ago(e.published_at, board.now)}.`),
+    el('p', { class: 'until' }, untilWhen(e) + t`Última noticia ${ago(e.heard_at ?? e.published_at, board.now)}` + ': ', ...sources(e), '.'),
     e.reach ? fold('far-' + e.event, 'people', t`A quién le queda lejos`, far.places === 1 ? t`Una localidad, ${people(far.people)}` : far.places ? t`${number(far.places)} localidades, ${people(far.people)}` : t`Localidades sin otro camino`, ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
       e.expired ? null : el('button', { type: 'button', class: 'see', onclick: () => look(e) }, icon('map', 18), t`Verlos en el mapa`), el('p', { class: 'soft' }, FAR_NOTE)) : null,
     e.history.length ? fold('before-' + e.event, 'clock', t`Antes de esto`, e.history.length === 1 ? t`Un aviso anterior` : t`${e.history.length} avisos anteriores`, el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: `, el('span', n.auto ? {} : VERBATIM, n.auto ? heard(n.text) : n.text), ' ', link(n.url, t`Fuente`))))) : null)
@@ -410,7 +418,7 @@ function towns(moment) {
   if (box.childElementCount !== rows.length) box.replaceChildren(...rows.map((s, i) => el('li', {}, el('button', { type: 'button', onclick: () => { visit(s.km) } }, el('time', {}), el('span', {}, el('b', {}, s.name), el('small', {}, `${number(Math.round(heightAt(way, s.km) / 10) * 10)} m${i ? `, km ${Math.round(s.km)}` : ''}`)), el('span', { class: 'air' })))))
   rows.forEach((s, i) => {
     const [time, , air] = box.children[i].firstChild.children
-    time.textContent = hour(i === rows.length - 1 ? moment + way.minutes * 60 : s.at)
+    time.textContent = beyond(way, s.km) ? '' : hour(i === rows.length - 1 ? moment + way.minutes * 60 : s.at)
     const text = s.air ? s.air.mm > 0 ? `${s.air.mm.toFixed(1)} mm` : `${Math.round(s.air.temp)} °C` : t`sin dato`, name = s.air ? skyIcon(s.air, s.at) : 'none'
     if (air.dataset.is !== name + text) { air.dataset.is = name + text; air.className = `air r${s.air ? strength(s.air.mm) : 0}`; air.replaceChildren(icon(name, 21), text); air.title = s.air ? RAIN[strength(s.air.mm)] : '' }
   })
@@ -497,7 +505,8 @@ async function choose(id, { unasked, ...options } = {}) {
     if (fresh.saved) grow(board, trip); else if (!board.saved) saved.seen(id, board.read)
     if (location.hash.slice(1).split('/')[0] !== id) history.replaceState(history.state, '', '#' + id + (passage.shown ? '/mapa' : ''))
     if (!unasked) store.write('recent', [id, ...store.read('recent', []).filter(x => x !== id)].slice(0, 8))
-    take(trip.ways.find(w => w.name === same) ?? trip.ways[0], options)
+    const other = trip.ways[0].state === 'closed' && trip.ways.find(w => w.kind === 'detour' && w.state !== 'closed') // nobody wants to start on a closed road
+    take(trip.ways.find(w => w.name === same) ?? (other || trip.ways[0]), options)
     say(t`${startName(trip)} a ${trip.name}` + `. ${STATE[way.state]}.`)
   } catch (error) {
     if (!trip) throw error
@@ -524,7 +533,7 @@ async function ride() {
   if (riding !== mine) return
   riding = null
   document.body.classList.remove('riding'); controls(); labels.choose(way); phrase()
-  if (how === 'there') { const ends = stop < way.long; note(ends ? t`La carretera está cerrada en este punto.` : t`Llegaste a ${trip.name}, ${dot(hour(leaving + way.minutes * 60))}`, ends ? 'closed' : 'flag') }
+  if (how === 'there') { const ends = stop < way.long; note(ends ? eventsOf(way).some(e => e.status === 'closed' && e.vague) ? t`La carretera está cerrada en este tramo.` : t`La carretera está cerrada en este punto.` : t`Llegaste a ${trip.name}, ${dot(hour(leaving + way.minutes * 60))}`, ends ? 'closed' : 'flag') }
   dragging = true; quiet(1800)
 }
 /** On the map there is no slope to climb: the van follows the road and the sky changes with the hour. */

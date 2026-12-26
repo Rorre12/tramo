@@ -293,6 +293,12 @@ def another(causes, before):
     return bool(causes and before) and not set(causes) & set(before) and (not alike(causes, before) or "tree" in {*causes, *before})
 
 
+def alike_stretch(a, b):
+    """Whether two places of the network are the same stretch, but for its ends."""
+    shared = sum(max(0, min(y, v) - max(x, u)) for s, x, y in a for t, u, v in b if s == t)
+    return shared > .9 * max(sum(y - x for _, x, y in a), sum(v - u for _, u, v in b))
+
+
 def follows(voice, cases, world):
     """The case on screen that a post of the authority goes on with, and whether it is sure: (case, sure).
 
@@ -302,8 +308,8 @@ def follows(voice, cases, world):
     """
     found = []
     for case in cases:
-        if voice["how"] not in EXACT and case["url"] == voice["url"]:
-            continue  # one post that tells two places tells two cases
+        if voice["how"] not in EXACT and case["url"] == voice["url"] and not alike_stretch(voice["pieces"], case["pieces"]):
+            continue  # one post that tells two places tells two cases, and the same place is its own case, read again
         same_cause, sites = alike(voice["causes"], case["causes"]), (words_of(voice["sites"]), words_of(case["sites"]))
         shared, broad = bool(sites[0] & sites[1]), voice["how"] not in EXACT
         if not broad:

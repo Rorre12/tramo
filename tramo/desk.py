@@ -11,7 +11,7 @@ import logging
 import threading
 from collections import Counter
 
-from tramo import claims, instagram, same, signs
+from tramo import civil, claims, instagram, same, signs
 from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, check, on_screen, quoting, spot
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
@@ -31,15 +31,30 @@ WHY = {"no exact place": "Ninguna dice el lugar exacto.",
        "withdrawn": "Ahí retiraste un aviso hace poco.", "off": "La publicación automática está apagada."}
 
 
-def told(status, voices, causes=(), working=False, vague=False, place_by=None):
+def and_list(words):
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} y {words[-1]}"
+
+
+def added(notes):
+    """What else is known, and who says it: 'Diario de Chiapas agrega que no se puede cruzar ni a pie y puede caer más material.'"""
+    by = {}
+    for note in notes:
+        by.setdefault(note["by"], []).append({"foot": "no se puede cruzar ni a pie", "falling": "puede caer más material"}.get(note["kind"]) or
+                                             "la limpieza empezaría el {2} de {1} temprano".format(*(int(n) if i != 1 else claims.MONTHS[int(n) - 1] for i, n in enumerate(note["day"].split("-")))))
+    return [f"{who} agrega que {and_list(said)}." for who, said in by.items()]
+
+
+def told(status, voices, causes=(), working=False, vague=False, place_by=None, near="", notes=()):
     """What a notice made of several sources says, with our own words: 'Cierre total por un derrumbe, según ...'"""
     counted = Counter(cause for v in voices for cause in v["causes"] if not causes or cause in causes)
     cause = max(counted, key=counted.get, default=None) or next(iter(causes), None)
     because = f" por {BECAUSE[cause]}" if cause and status != "open" else ""
     start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, STATUSES[status])
     said = [{**v, "who": []} for v in voices] if any(v["official"] for v in voices) else voices  # it does not quote itself
-    return " ".join([f"{start}{because}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open")
-                    + ([f"El lugar exacto lo da {place_by}."] if place_by else ["Todavía no se sabe el punto exacto."] if vague and status != "open" else []))
+    by = f", cerca de {near}" if near and vague and status != "open" else ""
+    return " ".join([f"{start}{because}{by}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open")
+                    + ([f"El lugar exacto lo da {place_by}."] if place_by else ["Todavía no se sabe el punto exacto."] if vague and status != "open" else [])
+                    + (added(notes) if status != "open" else []))
 
 
 def doubt(why, voices, status=None):
@@ -134,10 +149,11 @@ class Desk:
         return found
 
     def shut(self):
-        """{event: (lon, lat)} of the closures on screen, also the ones that nobody has confirmed: where to look at the traffic."""
+        """{event: (lon, lat)} of the closures on screen, also the ones that nobody has confirmed: where to look at the traffic.
+        Not if only the stretch is known: the cars that go by its middle say nothing of the place that is shut."""
         found = {}
         for history, pieces in on_screen(self.store, self.trips, self.clock.now()):
-            if history[0]["status"] == "closed":
+            if history[0]["status"] == "closed" and not history[0]["vague"]:
                 section, start, end, _ = max(pieces, key=lambda p: p[2] - p[1])
                 found[history[0]["event"]] = self.trips.place(*spot(history[0]))["point"] or self.trips.roads[section].point_at((start + end) / 2)
         return found
@@ -155,8 +171,9 @@ class Desk:
     def gather(self):
         """Look at what was read: publish what is sure enough, bring every case up to date and look for the rest.
 
-        Returns what it did: [("publish", notice), ("renew", notice), ("ask", draft), ("note", draft), ...]. Only the
-        first one is told to the travellers, and only the first and the third to the editors.
+        Returns what it did: [("publish", notice), ("complete", notice), ("backed", notice), ("renew", notice), ("ask", draft),
+        ("note", draft), ...]. A case that opens or changes, and what completes it, is told to the travellers and to the
+        editors. That somebody else confirms it, or a question, only to the editors, and the others to nobody.
         """
         with self._busy:
             now, mark = self.clock.now(), self.store.mark()
@@ -200,7 +217,7 @@ class Desk:
             if case["vague"] and case["auto"] and self.alone and not case["expires_at"] <= now:
                 place, vague, by = same.complete({**case, "how": "stretch", "status": case["status"], "day": None}, media, same.model(), world)
                 if by and not vague:
-                    done.append(("renew", self._change(case, case, now, place=place, vague=False, place_by=by, at=case["at"])))
+                    done.append(("complete", self._complete(case, now, **place, vague=False, placed=by["name"], voices=self._with(case, [by]))))
                 else:
                     self._hunt_until = max(self._hunt_until, case["at"] + HUNT)
         return done
@@ -220,14 +237,16 @@ class Desk:
             exact = same.complete(voice, (), same.model(), world)[0] if voice["how"] in same.EXACT else None
             new_cause = status != "open" and same.another(voice["causes"], case["causes"])
             better = {"place": exact, "vague": False} if exact and case["vague"] else {}
-            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and (voice["at"] - case["at"] < AGAIN or status == "open"):
+            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and not self._news(case, [voice]) and (voice["at"] - case["at"] < AGAIN or status == "open"):
                 self.store.settle(key, notice=case["id"])
                 return None
             if not self.alone:
                 return self._wait(voice, "ask", better.get("place") or {key: case[key] for key in ("section", "km_from", "km_to")}, case["event"], now, "off")
             notice = self._change(case, voice, now, status=status, at=voice["at"], **better)
             self.store.settle(key, notice=notice["id"])
-            return "publish" if status != case["status"] or new_cause else "renew", notice
+            if status != case["status"] or new_cause:
+                return "publish", notice
+            return "complete" if better or self._news(case, [voice]) else "renew", notice  # that they work there is seen in the page
         if case:
             self.store.settle(key, notice=case["id"])
             return None
@@ -256,14 +275,16 @@ class Desk:
             self.store.close_draft(waiting["id"])
         return "publish", notice
 
-    def _save(self, voice, now, place, status, at, vague=False, place_by=None, event=None, voices=(), causes=None, sites=None, codes=None, working=None):
+    def _save(self, voice, now, place, status, at, vague=False, place_by=None, event=None, voices=(), causes=None, sites=None, codes=None, working=None, near=None, notes=()):
         """A notice with what Civil Protection says."""
         working = voice["working"] if working is None else working
         said = [{key: v[key] for key in ("name", "url", "at", "who")} for v in ([voice] if voice.get("official") else []) + ([place_by] if place_by else [])]
         everyone = list({v["name"]: v for v in (*voices, *said)}.values())[:MOST]
-        text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"])
+        near = near or voice.get("near", "")
+        notes = [*notes, *self._news({"notes": notes, "working": working}, [voice])] if status != "open" else []
+        text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"], near, notes)
         return self.store.add_notice(check({**place, "status": status, "hours": LASTS, "text": text, "source": "pc", "url": voice["url"], "published_at": min(at, now), "auto": True,
-                                            "voices": everyone if len(everyone) > 1 else [], "vague": vague, "working": working and status != "open",
+                                            "voices": everyone if len(everyone) > 1 else [], "vague": vague, "working": working and status != "open", "near": near, "notes": notes, "placed": place_by and place_by["name"],
                                             "causes": causes or voice["causes"], "sites": sites or voice["sites"], "codes": codes or voice["codes"]}, self.trips, now), event)
 
     def _change(self, case, voice, now, status=None, at=None, place=None, vague=None, place_by=None):
@@ -273,7 +294,34 @@ class Desk:
         return self._save(voice, now, place or {key: case[key] for key in ("section", "km_from", "km_to")}, status or case["status"], at,
                           case["vague"] if vague is None else vague, place_by, case["event"], [{"name": OFFICIAL["pc"], "url": voice["url"], "at": at, "who": []}] + backing,
                           list(voice["causes"]) if not case["causes"] or same.another(voice["causes"], case["causes"]) else case["causes"],
-                          list(dict.fromkeys((*case["sites"], *voice["sites"]))), list(dict.fromkeys((*case["codes"], *voice["codes"]))))
+                          list(dict.fromkeys((*case["sites"], *voice["sites"]))), list(dict.fromkeys((*case["codes"], *voice["codes"]))),
+                          near=case["near"], notes=[n for n in case["notes"] if n["kind"] != "later" or not voice["working"]] if status in (None, case["status"]) else ())
+
+    def _news(self, case, voices):
+        """What some voices say for whoever goes there that the case does not have yet."""
+        have, found = {n["kind"] for n in case["notes"]} | ({"later"} if case["working"] else set()), []
+        for voice in voices:
+            for note in voice.get("notes") or ():
+                if note["kind"] not in have:
+                    have.add(note["kind"])
+                    found.append({**note, "by": voice["name"]})
+        return found
+
+    def _with(self, case, voices):
+        """Who says it, with some more."""
+        own = case["voices"] or ([{"name": OFFICIAL["pc"], "url": case["url"], "at": case["at"], "who": []}] if case["source"] == "pc" else [])
+        names = {v["name"] for v in own}
+        return (own + [{key: v[key] for key in ("name", "url", "at", "who")} for v in voices if v["name"] not in names])[:MOST] if own else []
+
+    def _complete(self, case, now, **new):
+        """The next notice of a case that goes on as it was, with something more that is known of it. It is as old as the
+        one before: what Civil Protection says after it still decides."""
+        case = {**case, **new}
+        said = [{**v, "official": False, "causes": case["causes"]} for v in case["voices"]] if case["source"] == "press" else \
+            [{"name": OFFICIAL["pc"], "official": True, "who": [], "causes": case["causes"]}]
+        text = told(case["status"], said, case["causes"], case["working"], case["vague"], case["placed"], case["near"], case["notes"])
+        return self.store.add_notice(check({**case, "text": text, "hours": LASTS, "published_at": case["at"], "adds": True,
+                                            "since": case["since"] or case["confirmed_at"]}, self.trips, now), case["event"])
 
     def _name(self, voice):
         return "press:%s#%d" % voice["key"]
@@ -342,13 +390,19 @@ class Desk:
                 best = inside, case
         return best[1]
 
-    def _confirm(self, case, event):
-        """The media that say the same as a notice are named in it."""
-        names = {v["name"] for v in case["voices"]}
-        more = [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["all"] if v["status"] == case["status"] and v["name"] not in names]
-        own = case["voices"] or ([{"name": OFFICIAL["pc"], "url": case["url"], "at": case["at"], "who": []}] if case["source"] == "pc" else [])
-        if more and own and len(own) < MOST:
-            self.store.back(case["id"], (own + more)[:MOST])
+    def _confirm(self, case, event, now):
+        """The media that say the same as a notice are named in it, and what they add completes it."""
+        same_state = [v for v in event["all"] if v["status"] == case["status"]]
+        voices, news = self._with(case, same_state), self._news(case, same_state)
+        working = case["working"] or any(v["working"] for v in same_state)
+        if self.alone and case["auto"] and case["expires_at"] > now and (news or working and not case["working"]):
+            notes = [n for n in case["notes"] + news if n["kind"] != "later" or not working]
+            return "complete" if news else "renew", self._complete(case, now, voices=voices, notes=notes, working=working)
+        if len(voices) > max(1, len(case["voices"])):
+            self.store.back(case["id"], voices)
+            if len(case["voices"]) < 2:  # from the second one on, it is one more
+                return "backed", self.store.notice(case["id"])
+        return None
 
     def _act(self, event, cases, settled, now):
         mine, place = event["members"], event["place"]
@@ -357,12 +411,13 @@ class Desk:
             left = case and case["expires_at"] - now
             again = (event["why"] == "known" and event["voices"] and case and event["status"] == case["status"] != "open" and left < RENEW
                      and event["count"] >= event["need"] - 1 and now - max(v["at"] for v in event["voices"]) < same.FRESH and self.alone)
+            did = None
             if case:
                 self.store.settle(keys, notice=case["id"])
                 if event["why"] == "known":
-                    self._confirm(case, event)
-            if not again:
-                return None
+                    did = self._confirm(case, event, now)
+            if not again or did and did[0] != "backed":
+                return did
             place = {key: case[key] for key in ("section", "km_from", "km_to")}
         elif place and (here := self._same_place(place, cases)):
             # Another damage of a stretch that is already closed changes nothing for whoever travels
@@ -381,14 +436,17 @@ class Desk:
         if case and case["causes"] and not same.another(known["causes"][len(case["causes"]):], case["causes"]):
             known["causes"] = case["causes"]  # the same event with other words
         vague = bool(case and case["vague"] and place and place["km_to"] == case["km_to"])
+        same_state, working = case if case and case["status"] == event["status"] else {"notes": [], "working": False}, any(v["working"] for v in event["voices"])
+        notes = [*same_state["notes"], *self._news({"notes": same_state["notes"], "working": working}, event["voices"])] if event["status"] != "open" else []
+        near = case["near"] if case else next((v["near"] for v in event["voices"] if v.get("near")), "")
         form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": LASTS,
-                "text": told(event["status"], event["voices"], known["causes"], any(v["working"] for v in event["voices"]), vague),
+                "text": told(event["status"], event["voices"], known["causes"], working, vague, near=near, notes=notes),
                 "event": case["event"] if case else None, "voices": [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["voices"]]}
         official = next((v for v in event["voices"] if v["official"]), None)
         first = official or max(event["voices"], key=lambda v: (bool(v["who"]), v["at"]))
         at = min(now, max(v["at"] for v in event["voices"]))
         if event["do"] != "ask" and why in ("enough", "known"):
-            notice = self.store.add_notice(check({**form, **known, "vague": vague, "working": any(v["working"] for v in event["voices"]) and event["status"] != "open", "source": "pc" if official else "press",
+            notice = self.store.add_notice(check({**form, **known, "vague": vague, "near": near, "notes": notes, "working": working and event["status"] != "open", "source": "pc" if official else "press",
                                                   "url": first["url"], "published_at": at, "auto": True}, self.trips, now), form["event"])
             self.store.settle(keys, notice=notice["id"])
             if waiting:
@@ -425,16 +483,16 @@ class Desk:
         world = claims.map_of(self.trips)
         road = next((v["road"] for v in voices if v["road"]), None)
         towns = list(dict.fromkeys(world.main.get(code, "") for v in voices for code in v["codes"]))[:3]
-        names = [next((p["name"] for p in self.trips.all if p["town"][:5] == world.codes.get(t)), t.title()) for t in towns if t]
+        names = [next((p["name"] for p in civil.seats(self.trips) if p["town"][:5] == world.codes.get(t)), t.title()) for t in towns if t]
         return self.trips.highway_names[road] if road else ", ".join(names) or "sin lugar"
 
     def _tell(self, what, item):
         if not self.bot:
             return
         try:
-            if what == "publish":
+            if what in ("publish", "complete"):
                 self.bot.deliver(item)
-            if what in ("publish", "ask"):
+            if what in ("publish", "complete", "backed", "ask"):
                 self.bot.newsroom.tell(what, item)
         except Exception:  # the notice is already on the map: the bot tries again what did not arrive
             log.exception("%s was not told", what)

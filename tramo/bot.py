@@ -6,7 +6,7 @@ from datetime import timedelta
 from tramo import civil, leaving, reports, signs, telegram
 from tramo.config import Clock, address, local, spoken_date, spoken_day, spoken_hour
 from tramo.notices import REPLAY_LABEL, STATE_TEXT, board, correction, message, on_screen, spoken_way, spot
-from tramo.trips import both
+from tramo.trips import both, fold
 
 log = logging.getLogger("tramo.bot")
 HELLO = ("Hola, soy Tramo. Escríbeme a dónde vas (por ejemplo: Palenque, o de Tapachula a Comitán) y te digo qué "
@@ -229,7 +229,10 @@ class Bot:
     def _found(self, text):
         """The trips that a text can be about: 'de Tapachula a Comitán' is one, and a place alone is from Tuxtla."""
         both_ends = self.trips.trip_in(text[:80])
-        return [both_ends] if both_ends else self.trips.search(text[:80])
+        if both_ends:
+            return [both_ends]
+        found = self.trips.search(text[:80])
+        return found[:1] if found and fold(self.name(found[0])) == fold(text[:80]) else found  # "Palenque" is not its ruins
 
     def _look_for(self, chat, text):
         found = self._found(text)
@@ -238,7 +241,7 @@ class Bot:
         elif found:
             self._say(chat, "¿A cuál?", rows([(self.name(t), "see:" + t) for t in found], 2))
         else:
-            self._say(chat, "No encontré ese destino. Por ahora conozco las cabeceras municipales de Chiapas. "
+            self._say(chat, "No encontré ese destino. Conozco las cabeceras municipales de Chiapas y otros lugares, como Puerto Arista. "
                             "Elige la región:", self.areas())
 
     def _pressed(self, query):
@@ -390,8 +393,9 @@ class Bot:
         followed = self.store.trips_of(chat) | {d["trip"] for d in self.store.departures_of(chat, self.clock.now())}
         try:
             asked = signs.buttons(notice)  # who goes by knows it before anybody publishes it
-            self._say(chat, message(notice, self.trips, [t for t in crossing if t in followed], self.replay, events) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
-                      rows(asked, 3) if asked else None)
+            more = notice["adds"] and any(chat in self.store.reached(n["id"]) for n in self.store.before(notice))
+            self._say(chat, message(notice, self.trips, [t for t in crossing if t in followed], self.replay, events, more) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
+                      rows(asked, 3) if asked else None, quiet=more)
             self.store.delivery_result(notice["id"], chat, "sent")
         except telegram.TelegramError as error:
             if error.code == 403:  # they blocked the bot: that is also leaving

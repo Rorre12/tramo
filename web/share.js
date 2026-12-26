@@ -4,7 +4,7 @@ import { STATE, dot, duration, hour, number, shortDay, startName, when } from '.
 import { qr, squares } from './qr.js'
 import { css, tones } from './sky.js'
 import { sunAt } from './way.js'
-import { heard, t } from './words.js'
+import { heard, rest, t } from './words.js'
 
 const W = 1080, H = 1350, SIDE = 72
 const FONT = 'Gabarito, system-ui, sans-serif'
@@ -14,12 +14,13 @@ const LOOK = { closed: ['#a8402b', '#fff'], open: ['#0f6b54', '#fff'] } // the o
 export const addressOf = (board, trip) => new URL('a/' + trip.id, board.address ? board.address + '/' : document.baseURI).href
 export const isLocal = address => /^https?:\/\/(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address)
 
+/** Nobody says until when a road is closed, and a picture must not make it up. */
+const still = event => event.state === 'open' ? '' : event.expired ? t`Nadie ha confirmado que terminó.` : event.status === 'closed' ? t`Sin hora de reapertura.` : t`Nadie ha dicho cuándo termina.`
 /** What the message says. Without a notice it only invites to look. */
 export function shareText({ board, trip, event }) {
   const link = addressOf(board, trip)
   if (!event) return t`De ${startName(trip)} a ${trip.name}: míralo antes de salir. ${link}`
-  const end = dot(when(event.expires_at, board.now)), until = event.expired ? t`El aviso venció ${end}` : t`Vale hasta ${end}`
-  return t`${STATE[event.state]}: ${heard(event.where)}. Lo dice ${heard(event.source)}, ${dot(when(event.published_at, board.now))} ${until} Míralo al momento: ${link}`
+  return t`${STATE[event.state]}: ${heard(event.where)}. Lo dice ${heard(event.source)}, ${dot(when(event.published_at, board.now))} ${still(event)} Míralo al momento: ${link}`
 }
 export const leavingText = ({ board, trip, way, leaving }) =>
   t`Salgo de ${startName(trip)} a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
@@ -66,12 +67,12 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
     pen.fillStyle = paper; pen.beginPath(); pen.roundRect(SIDE, y, wide, 104, 52); pen.fill()
     write(words, SIDE + 38, y + 20, 58, 700, ink, { wide }); y += 134
     y = write(heard(event.where), SIDE, y, 46, 700, '#fff', { most: 2 }) + 8
-    y = write(heard(event.text), SIDE, y, 38, 500, '#fff', { most: 3, gap: 1.28 }) + 16
+    y = write(rest(event.text), SIDE, y, 38, 500, '#fff', { most: 3, gap: 1.28 }) + 16
     const other = trip.ways.find(w => w.kind === 'detour'), far = event.reach?.paved.places
     if (other && y < 730) y = write(t`Hay otro camino en el mapa: ${heard(other.name)[0].toLowerCase() + heard(other.name).slice(1)}, ${duration(other.minutes)}. No sabemos cómo está hoy.`, SIDE, y, 38, 500, '#ffd584', { most: 2, gap: 1.28 }) + 8
     if (far && y < 790) y = write(far === 1 ? t`Una localidad queda más lejos de todo.` : t`${number(far)} localidades quedan más lejos de todo.`, SIDE, y, 38, 500, '#ffd584') + 8
     write(t`Lo dice ${heard(event.source)}, ${when(event.published_at, board.now)}`, SIDE, Math.max(y + 6, 850), 36, 500)
-    write(event.expired ? t`Venció ${dot(when(event.expires_at, board.now))}` : t`Vale hasta ${dot(when(event.expires_at, board.now))}`, SIDE, Math.max(y + 54, 900), 56, 700)
+    write(still(event), SIDE, Math.max(y + 54, 900), 56, 700)
   } else {
     y = write(t`Míralo antes de salir`, SIDE, y, 62, 700, '#ffd584')
     write(t`Los avisos con su fuente, la lluvia a la hora en que pasas y los otros caminos.`, SIDE, y + 14, 42, 500, '#fff', { most: 3, gap: 1.3 })

@@ -44,8 +44,10 @@ CREATE TABLE IF NOT EXISTS readings (
 """
 
 
-# voices: who says it. auto: nobody reviewed it. working: people are clearing the road. vague: only the stretch is known
-EXTRA = ("voices", "auto", "working", "vague", "causes", "sites", "codes")
+# voices: who says it. auto: nobody reviewed it. working: people are clearing the road. vague: only the stretch is known.
+# near: how the place is called. placed: who gave the exact one. notes: what else whoever goes there has to know, and who
+# says it. adds: it only completes the notice before, which came out at `since`
+EXTRA = ("voices", "auto", "working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since")
 
 
 class Store:
@@ -80,7 +82,7 @@ class Store:
 
     def _notices(self, sql, *values):
         """Each one with its `voices`, the media that say it, and `auto`, whether nobody reviewed it."""
-        return [{"voices": [], "auto": False, "working": False, "vague": False, "causes": [], "sites": [], "codes": [], **json.loads(row.pop("extra")), **row}
+        return [{"voices": [], "auto": False, "working": False, "vague": False, "causes": [], "sites": [], "codes": [], "near": "", "placed": "", "notes": [], "adds": False, "since": None, **json.loads(row.pop("extra")), **row}
                 for row in self._read(sql, *values)]
 
     def add_notice(self, notice, event=None):

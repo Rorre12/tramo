@@ -364,7 +364,7 @@ class Gathering(unittest.TestCase):
 
     def test_what_a_person_published_is_not_repeated(self):
         self.desk.publish(draft(km_from=87))
-        self.assertEqual(self.says("alerta", CLOSED) + self.says("orbe", AGAIN), [])
+        self.assertEqual(self.says("alerta", CLOSED) + self.says("orbe", AGAIN), [("backed", "closed")])  # that others say it is told once
         self.assertEqual(len(self.events()), 1)
 
     def test_what_a_person_withdrew_is_asked(self):
@@ -475,7 +475,7 @@ class FromTelegram(unittest.TestCase):
         self.write("en la luna")
         self.assertIn("No encontré ese lugar", self.api.sent[-1][1])
         self.write("pichucalco a ixtacomitán")
-        self.assertIn("km 82+400 a km 92+800", self.api.sent[-1][1])
+        self.assertIn("Federal 195, entre Pichucalco e Ixtacomitán", self.api.sent[-1][1])
         self.press("Cambiar estado" if "Falta el estado" not in self.api.sent[-1][1] else "Elegir estado")
         self.press("Paso en un carril")
         self.press("Cambiar hora")
@@ -573,7 +573,9 @@ class Model(unittest.TestCase):
         studio.prepare(2027, 200)
         found = studio.measure(same.model())
         self.assertLessEqual(found["wrong"], 2, found)
-        self.assertGreater(found["good"], 160, found)
+        # How many there are to find depends on the scenes, which are drawn on the roads of the map
+        self.assertGreater(found["good"], 130, found)
+        self.assertGreater(found["good"] / (found["good"] + found["missed"]), .85, found)
 
     def test_the_weights_are_the_ones_that_were_measured(self):
         weights = same.model()

@@ -46,14 +46,16 @@ export function createHours({ box, onmove, onhour, onrest }) {
   const days = el('div', { class: 'days', role: 'group', 'aria-label': t`Día` })
   const earlier = el('button', { type: 'button', 'aria-label': t`Una hora antes`, onclick: () => step(-1) }, icon('left', 20)), later = el('button', { type: 'button', 'aria-label': t`Una hora después`, onclick: () => step(1) }, icon('right', 20))
   const thread = el('span', { class: 'thread' })
+  // Nobody arrives by a road that is closed
+  const end = el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Llegas`), arrive.node, el('b', { class: 'no' }, t`No hay paso`)), shut = () => way.state === 'closed'
   box.replaceChildren(
-    el('div', { class: 'clock' }, el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Sales`), leave.node), thread, el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Llegas`), arrive.node)),
+    el('div', { class: 'clock' }, el('div', { 'aria-hidden': 'true' }, el('em', {}, t`Sales`), leave.node), thread, end),
     bar, axis, el('div', { class: 'under' }, days, el('div', { class: 'steps' }, earlier, later)))
 
   const start = i => day + i * HOUR
   const leaving = h => Math.max(start(h), now)
   const trip = at => options.get(at)
-  const spoken = i => { const o = trip(start(i)); return t`${dayWord(start(i), now)}, sales ${hour(leaving(i))} y llegas ${dot(hour(leaving(i) + way.minutes * 60))} ${rainWords(o)}` }
+  const spoken = i => { const o = trip(start(i)); return shut() ? t`${dayWord(start(i), now)}, sales ${dot(hour(leaving(i)))} Este camino está cerrado.` : t`${dayWord(start(i), now)}, sales ${hour(leaving(i))} y llegas ${dot(hour(leaving(i) + way.minutes * 60))} ${rainWords(o)}` }
 
   let size = 0
   new ResizeObserver(() => { size = bar.clientWidth; draw(at.hour) }).observe(bar)
@@ -113,6 +115,7 @@ export function createHours({ box, onmove, onhour, onrest }) {
     /** wanted: the departure hour (seconds) that was chosen, or null to choose one. warned: the days with a notice of strong rain. */
     show(next, moment, wanted, warned = []) {
       way = next; now = Math.floor(moment / 60) * 60; options = new Map(way.weather.departures.map(o => [o.at, o]))
+      end.classList.toggle('shut', shut())
       const today = midnight(now)
       if (wanted == null) { // the next hour with light, because the first question is not about the night
         const light = way.weather.departures.find(o => !isDark(Math.max(o.at, now)))

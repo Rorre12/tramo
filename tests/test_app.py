@@ -14,6 +14,7 @@ from tramo.bot import Bot
 from tramo.config import CHIAPAS, Clock
 from tramo.kilometre import Road, metres_between
 from tramo.notices import HOUR, UNCONFIRMED_FOR, Rejected, board, check
+from tramo.claims import map_of
 from tramo.reach import Net
 from tramo.readers import Readers
 from tramo.server import create_app
@@ -72,7 +73,7 @@ class FakeTelegram:
 
 class TripData(unittest.TestCase):
     def test_every_municipality_has_a_whole_way(self):
-        self.assertEqual(len(TRIPS.all), 123)
+        self.assertEqual(len(TRIPS.all), 159)
         start = TRIPS.usual("pichucalco")["line"][0]
         for place in TRIPS.all:
             for steps in place["routes"]:
@@ -126,6 +127,21 @@ class TripData(unittest.TestCase):
         self.assertGreater(len(pieces), 3)
         self.assertLessEqual({"pichucalco", "solosuchiapa", "tapilula"}, set(TRIPS.crossing(s for s, *_ in pieces)))
         self.assertEqual(TRIPS.where(ROAD, 100, 150), "Federal 195, km 100 a km 150")
+
+    def test_the_places_that_are_not_a_seat(self):
+        beach = TRIPS.by_id["puerto-arista"]
+        self.assertEqual((beach["kind"], beach["forecast"], TRIPS.search("puerto arista")), ("beach", "07097", ["puerto-arista"]))
+        self.assertLess(TRIPS.usual("puerto-arista")["km"], 200)
+        more = [p for p in TRIPS.all if "kind" in p]
+        self.assertEqual([p["number"] for p in more], list(range(200, 200 + len(more))))  # the old buttons of Telegram use them
+        self.assertEqual(TRIPS.all[-len(more):], more)
+        short = [TRIPS._number(p) for p in TRIPS.starts.values()]
+        self.assertEqual(len(set(short)), len(short))
+        trip = "tapachula--puerto-arista"
+        self.assertEqual((TRIPS.short(trip), TRIPS.by_id[TRIPS.short(trip)]["id"]), ("89--200", trip))
+        self.assertEqual(TRIPS.search("agua azul")[0], "cascadas-de-agua-azul")
+        world = map_of(TRIPS)  # a road still ends in its towns, and a bulletin still names municipalities
+        self.assertEqual((world.main["07097"], world.main["07065"]), ("tonala", "palenque"))
 
     def test_a_kilometre_that_exists_twice_is_not_guessed(self):
         road = "federal-190-tapanatepec-tuxtla-gutierrez"
@@ -834,7 +850,7 @@ class Weather(unittest.TestCase):
         self.assertEqual(rain["places"]["pichucalco"]["rain_chance"][8:11], [0, 90, 0])
         self.assertEqual(rain["places"]["san-cristobal"]["rain_chance"][:3], [0, 0, 0])
         self.assertEqual(rain["municipalities"][self.HERE]["rain_chance"][11:14], [0, 90, 0])
-        self.assertEqual(len(rain["places"]), 123)
+        self.assertEqual(len(rain["places"]), 159)
 
     def test_the_front_notice_is_shown_while_it_is_recent(self):
         front = replay.front(NOW)
@@ -957,7 +973,7 @@ class WholeJourney(unittest.TestCase):
         self.assertEqual(self.web.get("/api/trips/luna").status_code, 404)
 
     def test_the_page_can_ask_for_everything_it_needs(self):
-        self.assertEqual(len(self.web.get("/api/places").json()["places"]), 123)
+        self.assertEqual(len(self.web.get("/api/places").json()["places"]), 159)
         network = self.web.get("/api/network").json()
         self.assertGreater(len(network["sections"]), 300)
         self.assertTrue(all(f["name"] and len(f["point"]) == 2 for f in network["floods"]))

@@ -97,9 +97,11 @@ export const EN = {
 
   // The picture and the messages
   'De {0} a {1}: míralo antes de salir. {2}': 'From {0} to {1}: check it before leaving. {2}',
-  'El aviso venció {0}': 'The notice expired {0}',
-  'Vale hasta {0}': 'Valid until {0}',
-  'Venció {0}': 'Expired {0}',
+  'Nadie ha confirmado que terminó.': 'Nobody has confirmed that it is over.', 'Sin hora de reapertura.': 'No reopening time given.', 'Nadie ha dicho cuándo termina.': 'Nobody has said when it ends.', 'Última noticia {0}': 'Last news {0}',
+  'Ve {0}': 'Go {0}', '{0}, el camino de siempre': '{0}, the usual way', 'Evita el cierre. No sabemos cómo está hoy este otro camino.': 'It avoids the closure. We do not know how this other way is today.',
+  'No sabemos si el camino de siempre sigue cerrado, ni cómo está este.': 'We do not know if the usual way is still closed, or how this one is.',
+  'No hay paso': 'No way through', '{0}, sales {1} Este camino está cerrado.': '{0}, you leave at {1} This way is closed.', 'La carretera está cerrada en este tramo.': 'The road is closed along this stretch.',
+  'Playas, cascadas y ruinas': 'Beaches, waterfalls and ruins',
   '{0}: {1}. Lo dice {2}, {3} {4} Míralo al momento: {5}': '{0}: {1}. Says {2}, {3} {4} See it live: {5}',
   'Salgo de {0} a {1} a las {2} Si no hay contratiempos llego cerca de las {3} Mi camino: {4}': 'I leave {0} for {1} at {2} If all goes well I arrive around {3} My way: {4}',
   'Hay otro camino en el mapa: {0}, {1}. No sabemos cómo está hoy.': 'There is another way on the map: {0}, {1}. We do not know how it is today.',
@@ -239,7 +241,7 @@ export const EN = {
   'Mapa': 'Map', 'Paisaje': 'Landscape',
   'Ver el paisaje del viaje': 'See the landscape of the trip', 'Ver el viaje en el mapa': 'See the trip on the map',
   'Mapa de Chiapas': 'Map of Chiapas', 'Fuentes del mapa': 'Map sources',
-  'Carreteras y límites: INEGI. Relieve: Terrain Tiles, INEGI. Agua: © OpenStreetMap. Lluvia: SMN': 'Roads and limits: INEGI. Relief: Terrain Tiles, INEGI. Water: © OpenStreetMap. Rain: SMN',
+  'Carreteras y límites: INEGI. Relieve: Terrain Tiles, INEGI. Agua y pueblos pequeños: © OpenStreetMap. Lluvia: SMN': 'Roads and limits: INEGI. Relief: Terrain Tiles, INEGI. Water and small towns: © OpenStreetMap. Rain: SMN',
   'Tu lugar en el camino': 'Your place on the way',
   'No oficial: {0}, cerca de {1}': 'Not official: {0}, near {1}',
   'Lo cuenta una persona': 'Told by one person', 'Lo cuentan {0}': 'Told by {0}',
@@ -286,8 +288,8 @@ export const EN = {
   'Sales de {0}. Cambiar el punto de salida': 'You start in {0}. Change the starting point', 'Desde': 'From', 'Ver el regreso': 'See the way back',
   'No pudimos cambiar el punto de salida. Revisa tu conexión.': 'We could not change the starting point. Check your connection.',
   'Tus puntos de salida': 'Your starting points', 'Los más grandes': 'The largest ones', 'Todos': 'All',
-  'No conocemos otro camino': 'We know no other way', 'casi el mismo tiempo': 'about the same time', '{0} menos': '{0} less', '{0} más': '{0} more',
-  'Otro camino, {0}': 'Another way, {0}', ', también con aviso': ', also with a notice', ', con terracería': ', with dirt road',
+  'No conocemos otro camino': 'We know no other way', 'casi lo mismo': 'about the same time', '{0} menos': '{0} less', '{0} más': '{0} more',
+  'El otro tarda {0}': 'The other one takes {0}', ', también con aviso': ', also with a notice', ', con terracería': ', with dirt road',
   'Sin avisos ni lluvia': 'No notices, no rain', 'Avisos ahora': 'Notices now',
   'Afecta el viaje a {0}': 'It affects the trip to {0}', 'Afecta {0} viajes': 'It affects {0} trips', 'No toca los viajes desde {0}': 'It does not touch the trips from {0}',
   'Y {0} más. Búscalos por nombre.': 'And {0} more. Search them by name.', 'Ver los {0} avisos': 'See the {0} notices',
@@ -295,9 +297,10 @@ export const EN = {
   'Ver todo Chiapas en el mapa': 'See all of Chiapas on the map', 'Los avisos y la lluvia de todo el estado': 'The notices and the rain of the whole state',
   'La lluvia es la de salir {0} a las {1}, según el SMN.': 'The rain is the one for leaving {0} at {1}, according to SMN.',
   '1 resultado': '1 result', '{0} resultados': '{0} results', 'Sin resultados': 'No results', '¿Quisiste decir…?': 'Did you mean…?', 'No encontramos “{0}”': 'We did not find “{0}”',
-  'Tramo conoce los viajes entre las cabeceras de los municipios. Prueba con el municipio al que pertenece tu pueblo.': 'Tramo knows the trips between the seats of the municipalities. Try the municipality your town belongs to.',
+  'Tramo conoce las cabeceras de los municipios y los lugares más visitados. Prueba con el municipio al que pertenece tu pueblo.': 'Tramo knows the seats of the municipalities and the places people visit most. Try the municipality your town belongs to.',
 }
 
+const MONTHS = { enero: 'January', febrero: 'February', marzo: 'March', abril: 'April', mayo: 'May', junio: 'June', julio: 'July', agosto: 'August', septiembre: 'September', octubre: 'October', noviembre: 'November', diciembre: 'December' }
 /** What the server says has few forms: tramo/trips.py, desk.py, notices.py, signs.py and reports.py. From the longest to the shortest. */
 export const HEARD = [
   // The name of a way
@@ -307,9 +310,11 @@ export const HEARD = [
   [/^Federal (?=\d)/, 'Federal road '], [/^Estatal (?=\d)/, 'State road '], [/^Autopista (?=[A-ZÁÉÍÓÚ])/, 'Toll road '], [/^Calles, en /, 'Streets of '],
   [/(km [\d+]+) a (km [\d+]+)/, '$1 to $2'], [/, entre (.+?) [ye] (.+)$/, ', between $1 and $2'],
   // What a notice made of several sources says
-  [/^Cierre total(?= por |, según)/, 'Fully closed'], [/^Paso en un carril(?= por |, según)/, 'One lane open'], [/^Hay daños en el camino\b/, 'There is damage on the road'], [/^Volvió a haber paso\b/, 'The road is open again'],
+  [/^Cierre total(?= por |, según|, cerca de )/, 'Fully closed'], [/^Paso en un carril(?= por |, según|, cerca de )/, 'One lane open'], [/^Hay daños en el camino\b/, 'There is damage on the road'], [/^Volvió a haber paso\b/, 'The road is open again'],
   [/ por un derrumbe, /, ' because of a landslide, '], [/ por un hundimiento, /, ' because the ground sank, '], [/ por una inundación, /, ' because of a flood, '], [/ por un accidente, /, ' because of a crash, '],
   [/ por un árbol caído, /, ' because of a fallen tree, '], [/ por un derrame o un incendio, /, ' because of a spill or a fire, '], [/ por un bloqueo, /, ' because of a blockade, '], [/ por obras, /, ' because of roadworks, '],
+  [/, cerca de (.+?)(?=, (?:según|according))/, ', near $1'],
+  [/ (?!\s)([^.]+?) agrega que ([^.]+)\./g, (_, who, said) => ` ${who} adds that ${said.replace('no se puede cruzar ni a pie', 'nobody can cross, not even on foot,').replace(/on foot,$/, 'on foot').replace('on foot,,', 'on foot,').replace('puede caer más material', 'more of the hill can come down').replace(/la limpieza empezaría el (\d+) de (\p{L}+) temprano/u, (_, day, month) => `the clearing would start early on ${MONTHS[month]} ${day}`).replace(/ y (?=nobody|more|the clearing)/, ' and ')}.`],
   [/, según (.+?) y (.+?)(?=, que|\.)/, ', according to $1 and $2'], [/, según (?!TomTom)/, ', according to '],
   [/^(\d+) medios\b/, '$1 news outlets'], [/ que citan? a la policía estatal/, ' quoting the state police'], [/ que citan? a la /, ' quoting the '], [/ que citan? a /, ' quoting '],
   [/ Ya trabajan en el lugar\./, ' Crews are already at work there.'], [/ El lugar exacto lo da (.+?)\./, ' The exact place comes from $1.'], [/ Todavía no se sabe el punto exacto\./, ' The exact spot is not known yet.'],

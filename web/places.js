@@ -7,13 +7,14 @@ import { css, tones } from './sky.js'
 import { RAIN, strength, sunAt } from './way.js'
 import { heard, t } from './words.js'
 
-/** "Otro camino, 25 min más". The usual way is not always the fastest one. */
+/** "El otro tarda 25 min más". The usual way is not always the fastest one. */
 function otherWay(detour) {
   if (!detour) return t`No conocemos otro camino`
-  const gap = Math.abs(detour.more_minutes), time = gap < 5 ? t`casi el mismo tiempo` : detour.more_minutes < 0 ? t`${duration(gap)} menos` : t`${duration(gap)} más`
-  return t`Otro camino, ${time}` + (!['none', 'open'].includes(detour.state) ? t`, también con aviso` : detour.dirt_km >= 1 ? t`, con terracería` : '')
+  const gap = Math.abs(detour.more_minutes), time = gap < 5 ? t`casi lo mismo` : detour.more_minutes < 0 ? t`${duration(gap)} menos` : t`${duration(gap)} más`
+  return t`El otro tarda ${time}` + (!['none', 'open'].includes(detour.state) ? t`, también con aviso` : detour.dirt_km >= 1 ? t`, con terracería` : '')
 }
 
+const OUT = t`Playas, cascadas y ruinas`
 const byName = (a, b) => a.name.localeCompare(b.name, 'es')
 
 /** `onstart` gives what there is from another place: { places, starts, start, board, rain }. Nothing changes outside until a trip is chosen. */
@@ -107,8 +108,8 @@ export function createPicker({ dialog, wide, store, onpick, onmap, onstart }) {
     if (asking) return fromWhere()
     const y = list.scrollTop
     put(list, notices(), mine(),
-      group(t`Todos los destinos`, ...regions.map(name => {
-        const some = places.filter(p => p.region === name).sort((a, b) => b.people - a.people), marked = some.filter(p => board.trips[p.id]), closed = marked.filter(p => board.trips[p.id].state === 'closed').length
+      group(t`Todos los destinos`, ...[OUT, ...regions].map(name => {
+        const some = places.filter(p => name === OUT ? p.kind && p.kind !== 'town' : p.region === name).sort((a, b) => b.people - a.people), marked = some.filter(p => board.trips[p.id]), closed = marked.filter(p => board.trips[p.id].state === 'closed').length
         const box = el('details', { class: 'region', ontoggle: e => { if (e.target.open && e.target.childElementCount === 1) e.target.append(rows([...some].sort((a, b) => a.name.localeCompare(b.name, 'es')))) } }, el('summary', {}, el('span', {}, el('b', {}, name), el('small', {}, few(some))),
           marked.length ? el('span', { class: `count ${closed ? 'closed' : ''}` }, icon(closed ? 'closed' : 'one_lane', 15), `${marked.length}`) : null, icon('down', 20)))
         return box
@@ -122,7 +123,7 @@ export function createPicker({ dialog, wide, store, onpick, onmap, onstart }) {
     if (!text) { found.textContent = ''; return full() }
     const some = find(asking ? prepare(starts) : all, text), sure = some[0]?.points >= 50
     found.textContent = some.length === 1 ? t`1 resultado` : some.length ? t`${some.length} resultados` : t`Sin resultados`
-    put(list, some.length ? group(sure ? null : t`¿Quisiste decir…?`, asking ? origins(some.map(r => starts.find(p => p.id === r.place.id))) : rows(some.map(r => r.place))) : el('div', { class: 'empty' }, icon('search', 26), el('b', {}, t`No encontramos “${text}”`), el('p', {}, t`Tramo conoce los viajes entre las cabeceras de los municipios. Prueba con el municipio al que pertenece tu pueblo.`)))
+    put(list, some.length ? group(sure ? null : t`¿Quisiste decir…?`, asking ? origins(some.map(r => starts.find(p => p.id === r.place.id))) : rows(some.map(r => r.place))) : el('div', { class: 'empty' }, icon('search', 26), el('b', {}, t`No encontramos “${text}”`), el('p', {}, t`Tramo conoce las cabeceras de los municipios y los lugares más visitados. Prueba con el municipio al que pertenece tu pueblo.`)))
     list.scrollTop = 0
     if (!calm.matches) list.querySelectorAll('li').forEach((n, i) => n.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 240, delay: i * 28, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' }))
   }

@@ -151,7 +151,8 @@ def main():
                 s["slides"].append({"m": m, "in": municipality(s, m)})
     people = {number: count for number, count, _ in towns}
     for p in data["places"]:
-        p["people"] = people[p["town"][:5]]
+        if "kind" not in p:  # of a seat, the people of its whole municipality
+            p["people"] = people[p["town"][:5]]
     grid = heights(sections, cache)
     data["credits"] = {"roads": "INEGI, Red Nacional de Caminos 2026", "people": "INEGI, Censo de Población y Vivienda 2020",
                        "relief": "Terrain Tiles (INEGI, Continental relief)", "floods": "Atlas Nacional de Riesgos, CENAPRED, 2018",

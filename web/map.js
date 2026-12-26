@@ -5,7 +5,7 @@ import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, people, 
 import { FAR_NOTE, farRows, farText } from './far.js'
 import { calm, clamp, fit, mix, smooth } from './motion.js'
 import { drawCar, parked } from './car.js'
-import { RAIN, corners, hourly, minuteAt, passing, pointAt, strength, sunAt } from './way.js'
+import { RAIN, beyond, corners, hourly, minuteAt, passing, pointAt, strength, sunAt } from './way.js'
 import { heard, t } from './words.js'
 
 const PICTURE = [[-94.92188, 18.64625], [-90, 18.64625], [-90, 13.9234], [-94.92188, 13.9234]] // scripts/draw_map.py
@@ -29,7 +29,10 @@ const wide = zoomed => ({ minzoom: CLOSE, ...zoomed })
 const by = (...sizes) => ['match', ['get', 'people'], 15000, sizes[0], 5000, sizes[1], sizes[2]]
 const RISK = { slides: '#7a4a1e', floods: '#1c6ea4' }
 
-const SOME = ['>=', ['get', 'people'], ['step', ['zoom'], 30000, 7, 14000, 8, 7000, 9, 2500, 10, 0]] // from far, only the bigger ones have a name
+const SOME = ['>=', ['get', 'worth'], ['step', ['zoom'], 30000, 7, 14000, 8, 7000, 9, 2500, 10, 0]] // from far, only the bigger ones have a name
+const PLAIN = ['==', ['get', 'state'], 'none'], OUTING = ['match', ['get', 'kind'], ['beach', 'nature', 'ruins'], true, false] // where people go for a day out
+const byKind = (city, small, outing) => ['case', OUTING, outing, ['==', ['get', 'kind'], 'town'], small, ['>=', ['get', 'people'], 60000], city[0], city[1]]
+const WORTH = { beach: 20000, nature: 12000, ruins: 12000 } // few people live on a beach and everybody looks for it
 const AROUND = ['literal', ['left', [.85, 0], 'right', [-.85, 0], 'bottom', [0, -.85], 'top', [0, .85]]]
 const LAST = ['literal', [...AROUND[1], 'left', [2.6, 0], 'right', [-2.6, 0], 'left', [2.6, -1.6], 'right', [-2.6, -1.6]]], FIRST = ['literal', ['top', [0, .8], 'right', [-1.4, 0]]] // the van is over the first town
 const EDGE = ['literal', ['top', [0, .85], 'bottom', [0, -.85], 'right', [-.85, 0], 'left', [.85, 0]]] // beside the edge of the screen there is no room on the right
@@ -42,7 +45,7 @@ function style(rain) {
       base: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
       relief: { type: 'raster-dem', tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'], encoding: 'terrarium', tileSize: 256, maxzoom: 12 },
       rain: { type: 'canvas', canvas: rain, coordinates: FIELD, animate: false },
-      roads: { type: 'geojson', data: none }, weak: { type: 'geojson', data: none }, others: { type: 'geojson', data: none }, far: { type: 'geojson', data: none },
+      roads: { type: 'geojson', data: none }, numbers: { type: 'geojson', data: none }, weak: { type: 'geojson', data: none }, others: { type: 'geojson', data: none }, far: { type: 'geojson', data: none },
       trip: { type: 'geojson', data: none }, block: { type: 'geojson', data: none },
       places: { type: 'geojson', data: none }, stops: { type: 'geojson', data: none }, risks: { type: 'geojson', data: none }, room: { type: 'geojson', data: none },
     },
@@ -68,12 +71,21 @@ function style(rain) {
       { id: 'trip-edge', type: 'line', source: 'trip', layout: ROUND, paint: { 'line-color': '#fff', 'line-width': 9, 'line-opacity': .95 } },
       { id: 'trip', type: 'line', source: 'trip', filter: ['!', ['get', 'after']], layout: ROUND, paint: { 'line-color': '#ffb429', 'line-width': 5 } },
       { id: 'after', type: 'line', source: 'trip', filter: ['get', 'after'], layout: ROUND, paint: { 'line-color': '#7c908d', 'line-width': 4, 'line-dasharray': [.1, 2] } },
-      { id: 'block', type: 'line', source: 'block', layout: ROUND, paint: { 'line-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', '#d98a00'], 'line-width': 8 } },
+      { id: 'far', type: 'circle', source: 'far', paint: { 'circle-color': '#fff', 'circle-radius': grow(6, ['interpolate', ['linear'], ['get', 'size'], 2, 1.6, 4, 4], 10, ['interpolate', ['linear'], ['get', 'size'], 2, 4, 4, 10]), 'circle-stroke-color': '#b83a27', 'circle-stroke-width': grow(6, 1.5, 10, 3) } },
+      { id: 'block-edge', type: 'line', source: 'block', layout: ROUND, paint: { 'line-color': '#fff', 'line-width': 13 } },
+      { id: 'block', type: 'line', source: 'block', filter: ['!', ['get', 'vague']], layout: ROUND, paint: { 'line-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', '#d98a00'], 'line-width': 8 } },
+      // It happened somewhere along here
+      { id: 'block-vague', type: 'line', source: 'block', filter: ['get', 'vague'], layout: { 'line-cap': 'butt', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', '#d98a00'], 'line-width': 8, 'line-dasharray': [1.5, .8] } },
       { id: 'risks', type: 'circle', source: 'risks', layout: { visibility: 'none', 'circle-sort-key': ['match', ['get', 'kind'], 'floods', 1, 0] }, paint: { 'circle-color': ['match', ['get', 'kind'], 'floods', RISK.floods, RISK.slides], 'circle-radius': grow(6, 2.6, 10, 6), 'circle-stroke-color': '#fff', 'circle-stroke-width': grow(6, 1, 10, 2) } },
       { id: 'risks-wet', type: 'circle', source: 'risks', filter: ['in', ['get', 'in'], ['literal', []]], layout: { visibility: 'none' }, paint: { 'circle-color': ['match', ['get', 'kind'], 'floods', RISK.floods, RISK.slides], 'circle-radius': grow(6, 5, 10, 9), 'circle-stroke-color': '#ffb429', 'circle-stroke-width': grow(6, 2.4, 10, 4) } },
-      { id: 'far', type: 'circle', source: 'far', paint: { 'circle-color': '#b83a27', 'circle-radius': grow(6, ['interpolate', ['linear'], ['get', 'size'], 2, 2, 4, 5], 10, ['interpolate', ['linear'], ['get', 'size'], 2, 5, 4, 12]), 'circle-stroke-color': '#fff', 'circle-stroke-width': grow(6, 1.2, 10, 2) } },
-      { id: 'places', type: 'circle', source: 'places', paint: { 'circle-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', 'none', '#fff', '#ffb429'], 'circle-radius': grow(6, ['case', ['==', ['get', 'state'], 'none'], 2.4, 5.5], 10, ['case', ['==', ['get', 'state'], 'none'], 5, 8]), 'circle-stroke-color': ['case', ['==', ['get', 'state'], 'none'], '#2f6a5e', '#fff'], 'circle-stroke-width': grow(6, 1.2, 10, 2) } },
-      { id: 'names', type: 'symbol', source: 'places', filter: SOME, layout: { 'text-field': ['get', 'name'], 'text-font': ['Medium', 'Gabarito'], 'text-size': grow(6, 11.5, 10, 15), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .6, 'text-justify': 'auto', 'symbol-sort-key': ['-', 0, ['get', 'people']], 'text-padding': 5 }, paint: { 'text-color': INK, 'text-halo-color': '#ffffffd9', 'text-halo-width': 1.6 } },
+      { id: 'places', type: 'circle', source: 'places', layout: { 'circle-sort-key': ['get', 'worth'] }, paint: { 'circle-color': ['case', ['all', PLAIN, OUTING], '#0e7490', '#fff'],
+        'circle-radius': grow(6, ['case', PLAIN, byKind([4, 2.2], 1.5, 2.8), 3], 10, ['case', PLAIN, byKind([8, 5], 4, 6), 6]),
+        // A town whose way is closed is not where it is closed: a ring, and the red line is the road
+        'circle-stroke-color': ['match', ['get', 'state'], 'closed', '#b83a27', 'open', '#146356', 'none', ['case', OUTING, '#fff', '#2f6a5e'], '#d98a00'], 'circle-stroke-width': grow(6, ['case', PLAIN, byKind([1.8, 1.2], .8, 1.1), 1.8], 10, ['case', PLAIN, 2, 3]) } },
+      // The number of each road, as the signs beside it
+      { id: 'numbers', type: 'symbol', source: 'numbers', minzoom: 6.4, layout: { 'text-field': ['get', 'number'], 'text-font': ['Bold', 'Gabarito'], 'text-size': 11.5, 'icon-image': 'plate', 'icon-text-fit': 'both', 'icon-text-fit-padding': [1, 5, 1, 5], 'text-padding': 18, 'icon-padding': 18 }, paint: { 'text-color': '#10302f' } },
+      { id: 'villages', type: 'symbol', source: 'base', 'source-layer': 'place', minzoom: 10, filter: ['==', ['get', 'class'], ''], layout: { 'text-field': ['get', 'name'], 'text-font': ['Medium', 'Gabarito'], 'text-size': 12, 'text-padding': 8 }, paint: { 'text-color': '#35524f', 'text-halo-color': '#ffffffd9', 'text-halo-width': 1.4 } },
+      { id: 'names', type: 'symbol', source: 'places', filter: SOME, layout: { 'text-field': ['get', 'name'], 'text-font': ['Medium', 'Gabarito'], 'text-size': grow(6, 11.5, 10, 15), 'text-variable-anchor': ['left', 'right', 'top', 'bottom'], 'text-radial-offset': .6, 'text-justify': 'auto', 'symbol-sort-key': ['-', 0, ['get', 'worth']], 'text-padding': 5 }, paint: { 'text-color': INK, 'text-halo-color': '#ffffffd9', 'text-halo-width': 1.6 } },
       { id: 'stops', type: 'circle', source: 'stops', paint: { 'circle-color': '#fff', 'circle-radius': grow(6.8, ['case', ['get', 'end'], 5, 2.4], 8.2, ['case', ['get', 'end'], 6, 4.2]), 'circle-stroke-color': '#0a2f2b', 'circle-stroke-width': grow(6.8, 2, 8.2, 3) } },
       { id: 'towns', type: 'symbol', source: 'stops', layout: { 'text-field': ['format', ['get', 'name'], {}, '\n', {}, ['get', 'time'], { 'font-scale': .84, 'text-font': ['literal', ['Medium', 'Gabarito']] }, ['get', 'rain'], { 'font-scale': .84, 'text-font': ['literal', ['Medium', 'Gabarito']] }], 'text-font': ['Bold', 'Gabarito'], 'text-size': ['case', ['get', 'end'], 17, 14.5], 'text-line-height': 1.12, 'text-variable-anchor-offset': ['case', ['get', 'start'], FIRST, ['get', 'edge'], EDGE, ['get', 'end'], LAST, AROUND], 'text-justify': 'auto', 'symbol-sort-key': ['get', 'order'], 'text-padding': 3 }, paint: { 'text-color': INK, 'text-halo-color': '#fffffff2', 'text-halo-width': 2 } },
       // The signs are buttons over the map: this keeps the names away from them
@@ -82,7 +94,34 @@ function style(rain) {
   }
 }
 
-const OWN = [['trip', 'line-opacity', 1], ['trip-edge', 'line-opacity', .95], ['after', 'line-opacity', 1], ['others', 'line-opacity', 1], ['others-edge', 'line-opacity', 1], ['block', 'line-opacity', 1],
+/** Where the number of each road can be, every few kilometres: its pieces in as few lines as they make, and points along them. */
+const SIGNS = .16 // degrees between two signs of the same road
+function signsOf(sections) {
+  const ends = l => [String(l[0]), String(l.at(-1))], found = []
+  for (const number of new Set(sections.map(s => s.number))) {
+    const left = sections.filter(s => s.number === number).map(s => s.line)
+    while (left.length) {
+      let long = left.pop()
+      for (let i = 0; i < left.length; i++) {
+        const [a, b] = ends(long), [c, d] = ends(left[i]), next = left[i]
+        const joined = b === c ? [...long, ...next.slice(1)] : b === d ? [...long, ...[...next].reverse().slice(1)] : a === d ? [...next, ...long.slice(1)] : a === c ? [...[...next].reverse(), ...long.slice(1)] : null
+        if (joined) { long = joined; left.splice(i, 1); i = -1 }
+      }
+      let gone = SIGNS / 2
+      long.forEach((p, i) => { if (i) gone += Math.hypot(p[0] - long[i - 1][0], p[1] - long[i - 1][1]); if (gone >= SIGNS) { gone = 0; found.push(spot(p, { number })) } })
+    }
+  }
+  return found
+}
+/** The sign with the number of a road, that grows with it. */
+function plate() {
+  const pen = Object.assign(document.createElement('canvas'), { width: 40, height: 40 }).getContext('2d')
+  pen.fillStyle = '#fff'; pen.strokeStyle = '#10302f'; pen.lineWidth = 2.5
+  pen.beginPath(); pen.roundRect(2, 2, 36, 36, 10); pen.fill(); pen.stroke()
+  return pen.getImageData(0, 0, 40, 40)
+}
+
+const OWN = [['trip', 'line-opacity', 1], ['trip-edge', 'line-opacity', .95], ['after', 'line-opacity', 1], ['others', 'line-opacity', 1], ['others-edge', 'line-opacity', 1], ['block', 'line-opacity', 1], ['block-edge', 'line-opacity', 1], ['block-vague', 'line-opacity', 1],
   ['stops', 'circle-opacity', 1], ['stops', 'circle-stroke-opacity', 1], ['towns', 'text-opacity', 1]]
 
 /** The forecast painted by municipality in a small picture, softened: the rain does not end in a straight limit. */
@@ -171,11 +210,13 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     locale: { 'Map.Title': t`Mapa de Chiapas`, 'AttributionControl.ToggleAttribution': t`Fuentes del mapa` },
   })
   map.touchZoomRotate.disableRotation(); map.keyboard.disableRotation()
-  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: t`Carreteras y límites: INEGI. Relieve: Terrain Tiles, INEGI. Agua: © OpenStreetMap. Lluvia: SMN` }), 'bottom-left')
+  map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: t`Carreteras y límites: INEGI. Relieve: Terrain Tiles, INEGI. Agua y pueblos pequeños: © OpenStreetMap. Lluvia: SMN` }), 'bottom-left')
   await new Promise((done, fail) => { map.once('load', done); map.once('webglcontextlost', () => fail(new Error('webgl'))); setTimeout(() => fail(new Error('timeout')), 9000) })
   box.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show')
   for (const [name, w, h] of [['sign', 48, 62], ['told', 38, 38], ['pill', 112, 42], ['van', 62, 44]]) map.addImage(name, new ImageData(w, h))
+  map.addImage('plate', plate(), { pixelRatio: 2, stretchX: [[14, 26]], stretchY: [[14, 26]], content: [6, 4, 34, 36] })
   map.getSource('roads').setData(many(network.sections.map(s => line(s.line))))
+  map.getSource('numbers').setData(many(signsOf(network.sections.filter(s => s.number && !s.toll))))
   map.getSource('risks').setData(many(['slides', 'floods'].flatMap(kind => network[kind].map((r, i) => spot(r.point, { i, kind, in: r.in })))))
   map.getSource('weak').setData(many(network.weak.map(w => line(w.line, { people: w.people }))))
 
@@ -199,7 +240,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
       soak(at)
       if (flip) {
         const deep = dim > .5 && cover
-        for (const id of ['names', 'towns']) { map.setPaintProperty(id, 'text-color', deep ? '#fff' : INK); map.setPaintProperty(id, 'text-halo-color', deep ? '#062a30e6' : '#fffffff0') }
+        for (const id of ['names', 'towns', 'villages']) { map.setPaintProperty(id, 'text-color', deep ? '#fff' : INK); map.setPaintProperty(id, 'text-halo-color', deep ? '#062a30e6' : '#fffffff0') }
       }
       keep()
     }
@@ -221,7 +262,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     const rows = passing(way, at), end = rows.length - 1
     // Where every town will be when the camera arrives: beside the edge its name goes under the point
     tight = fit(rows.map(s => [s.lon, s.lat]), holder.clientWidth, holder.clientHeight, room(far), corners(trip, far)).map(([x]) => x > holder.clientWidth - 112)
-    map.getSource('stops').setData(many(rows.map((s, i) => { const level = s.air ? strength(s.air.mm) : 0; return spot([s.lon, s.lat], { name: s.name, time: hour(i === end ? at + way.minutes * 60 : s.at), rain: level ? '\n' + RAIN[level] : '', end: i === 0 || i === end, start: i === 0, edge: Boolean(tight?.[i]), order: i === 0 || i === end ? 0 : 5 - level - Math.log10(1 + s.people) / 10 }) })))
+    map.getSource('stops').setData(many(rows.map((s, i) => { const level = s.air ? strength(s.air.mm) : 0; return spot([s.lon, s.lat], { name: s.name, time: beyond(way, s.km) ? '' : hour(i === end ? at + way.minutes * 60 : s.at), rain: level ? '\n' + RAIN[level] : '', end: i === 0 || i === end, start: i === 0, edge: Boolean(tight?.[i]), order: i === 0 || i === end ? 0 : 5 - level - Math.log10(1 + s.people) / 10 }) })))
   }
 
   // ---- The drops: they move by themselves, and rest with the page
@@ -295,12 +336,13 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     const at = shut == null ? way.line.length : way.at.findIndex(k => k > shut)
     map.getSource('trip').setData(many(shut == null ? [line(way.line, { after: false })] : [line([...way.line.slice(0, at), pointAt(way, shut)], { after: false }), line([pointAt(way, shut), ...way.line.slice(at)], { after: true })]))
     map.getSource('others').setData(many(trip.ways.filter(w => w !== way).map(w => line(w.line, { i: trip.ways.indexOf(w) }))))
-    map.getSource('block').setData(many(board.events.flatMap(e => e.lines.map(l => line(l, { state: e.state })))))
+    map.getSource('block').setData(many(board.events.flatMap(e => e.lines.map(l => line(l, { state: e.state, vague: Boolean(e.vague) && e.state !== 'open' })))))
     dots(board.reach)
     const near = new Set(way.stops.map(s => s.name))
-    map.getSource('places').setData(many(places().map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
+    map.getSource('places').setData(many(places().map(p => spot([p.lon, p.lat], { id: p.id, name: p.name, people: p.people, kind: p.kind ?? 'seat', worth: Math.max(p.people, WORTH[p.kind] ?? 0), size: Math.log10(Math.max(1000, p.people)), state: board.trips[p.id]?.state ?? 'none' }))))
     const rest = ['!', ['in', ['get', 'name'], ['literal', [...near]]]]
     map.setFilter('places', rest); map.setFilter('names', ['all', rest, SOME])
+    map.setFilter('villages', ['all', ['match', ['get', 'class'], ['village', 'hamlet'], true, false], ['!', ['in', ['get', 'name'], ['literal', [...near, ...places().map(p => p.name)]]]]])
     marks.forEach(m => m.remove())
     marks = [
       ...board.events.map(e => new maplibregl.Marker({ element: el('div', { class: 'mark' }, el('button', { type: 'button', class: `sign ${e.state}`, 'aria-label': `${STATE[e.state]}: ${heard(e.where)}`, onclick: ev => { ev.stopPropagation(); events.includes(e) ? onsign(e) : tip(centre(e), STATE[e.state], [heard(e.where)], [link(e.url, e.source), `, ${when(e.published_at, board.now)}`]) } }, el('span', {}, icon(e.state, 20)))), anchor: 'center' }).setLngLat(centre(e))),

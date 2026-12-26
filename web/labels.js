@@ -1,7 +1,7 @@
 // What is written over the landscape: the towns, the signs of the notices and the card that goes with the van.
 import { STATE, dot, el, hour, icon, number, shortHour } from './common.js'
 import { calm, clamp } from './motion.js'
-import { RAIN, passing, strength } from './way.js'
+import { RAIN, beyond, passing, strength } from './way.js'
 import { heard, t } from './words.js'
 
 export function createLabels({ box, scene, onsign }) {
@@ -40,7 +40,7 @@ export function createLabels({ box, scene, onsign }) {
     let changed = false
     passing(way, leaving).forEach((p, i) => {
       const s = stops[i], level = p.air ? strength(p.air.mm) : 0
-      s.time.textContent = hour(s.end === 'last' ? leaving + way.minutes * 60 : p.at)
+      s.time.textContent = beyond(way, p.km) ? '' : hour(s.end === 'last' ? leaving + way.minutes * 60 : p.at)
       s.rain.textContent = level ? RAIN[level] : ''
       if (level !== s.level) { s.level = level; changed = true; if (level) s.wide = Math.max(s.wide, s.node.lastChild.offsetWidth) }
     })

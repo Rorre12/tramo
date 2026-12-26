@@ -10,6 +10,7 @@ asks for them, and say both: "tapachula--comitan", "pichucalco--tuxtla".
 """
 import heapq
 import json
+import math
 import re
 import unicodedata
 import zlib
@@ -33,6 +34,8 @@ WEAK = 15000, 5000, 1000  # people left far if a road closes there: three widths
 NEAR_DEG = .04        # about 4 km: closer than this, a way "goes through" a town
 TOUCH_M = 3000        # further than this from a road, nobody is pointing at it
 TO = "--"             # between the two places of a trip that does not start in Tuxtla
+ELSEWHERE_M = 3000    # two parts of a road that follow one another are closer than this at the kilometre they share
+AT_TOWN = 1.5         # kilometres: a stretch that ends this near a town ends in it
 SIDE_M, EDGE = 150, .002  # the two sides of a divided road run closer than this, in metres and in degrees
 APART_M = 3000        # and the same kilometre can be this far on each side, because each one was measured on its own
 TRIED, SLOWER = 4, 1.6  # to offer other ways: the longest sections avoided one by one, and how much longer they can take
@@ -117,7 +120,7 @@ class Trips:
                        "also": "Tuxtla Gutiérrez", "lon": lon, "lat": lat, "node": self.origin,
                        "people": max(t["people"] for s in self.sections.values() for t in s["towns"] if t["id"] == "071010001")}
         self.starts = {p["id"]: p for p in (self.tuxtla, *self.all)}
-        self._numbers = {str(int(p["town"][2:5])): p for p in self.starts.values()}
+        self._numbers = {self._number(p): p for p in self.starts.values()}
 
     @lru_cache(maxsize=3000)
     def _between(self, key):
@@ -155,7 +158,12 @@ class Trips:
     def short(self, place_id):
         """The id of a trip in few letters, for the buttons of Telegram: '89--19'."""
         place = self.by_id[place_id]
-        return TO.join(str(int(p["town"][2:5])) for p in (place["from"], place)) if "from" in place else place_id
+        return TO.join(self._number(p) for p in (place["from"], place)) if "from" in place else place_id
+
+    @staticmethod
+    def _number(place):
+        """The one of its municipality or, if it is not its seat, its own, from 200 on."""
+        return str(place.get("number") or int(place["town"][2:5]))
 
     def called(self, place_id):
         """'Tuxtla a Pichucalco'"""
@@ -337,7 +345,7 @@ class Trips:
         found = []
         for p in map(self.by_id.__getitem__, self.trips_from(start)):
             way = self._route(p["id"], p["routes"][0])
-            found.append({**{k: p[k] for k in ("id", "name", "region", "also", "people", "lon", "lat")},
+            found.append({**{k: p[k] for k in ("id", "name", "region", "also", "people", "lon", "lat", "kind") if k in p},
                           "km": way["km"], "minutes": way["minutes"], "toll": way["toll_km"] > 0,
                           "by": via(way, self.sections),
                           "relief": [z for _, z in resample([(km * 1000, z) for km, z in way["relief"]], SMALL_RELIEF)]})
@@ -363,7 +371,7 @@ class Trips:
                 weak[-1][2] = end
             else:
                 weak.append([section, start, end, level])
-        return {"sections": [{"id": s, "toll": self.sections[s]["toll"], "trips": len(users),
+        return {"sections": [{"id": s, "toll": self.sections[s]["toll"], "number": self.sections[s]["road"], "trips": len(users),
                               "line": thin(self.sections[s]["line"])} for s, users in self._users.items()],
                 "floods": list(floods.values()), "slides": slides,
                 "weak": [{"people": WEAK[level], "line": thin(self.roads[section].stretch(start, end))}
@@ -461,9 +469,13 @@ class Trips:
             for b in sections[i + 1:]:
                 (a0, a1), (b0, b1) = self.roads[a].span, self.roads[b].span
                 low, high = max(a0, b0), min(a1, b1)
-                if high - low <= 1:
+                if high <= low:
                     continue
                 spots = [road.point_at(road.metres_at((low + high) / 2)[0]) for road in (self.roads[a], self.roads[b])]
+                if high - low <= 1:  # one follows the other, unless it is a short piece with the numbers of somewhere else
+                    if metres_between(*spots) > ELSEWHERE_M:
+                        return False
+                    continue
                 if not (self.sections[a]["one_way"] and self.sections[b]["one_way"]) or metres_between(*spots) > APART_M:
                     return False
         return True
@@ -496,19 +508,30 @@ class Trips:
             if start == end:
                 start, end = max(0, start - AROUND_M), min(road.metres, end + AROUND_M)
             lines.append(road.stretch(start, end))
+        if km_to not in (None, km_from):  # the middle of a stretch: at its start there is a town where nothing happens
+            half = sum(end - start for _, start, end, _ in pieces) / 2
+            for section, start, end, _ in pieces:
+                if half <= end - start:
+                    point = self.roads[section].point_at(start + half)
+                    break
+                half -= end - start
         return {"lines": lines, "point": point, "approximate": any(rough for *_, rough in pieces),
                 "sections": self.both_sides(pieces)}
 
     def where(self, ref, km_from=None, km_to=None):
-        """'Federal 195, km 86+400, entre Pichucalco e Ixtacomitán'"""
+        """'Federal 195, km 86+400, entre Pichucalco e Ixtacomitán', or 'Federal 195, entre Pichucalco y Solosuchiapa' if it
+        is all the stretch from one town to another: nobody knows a road by the kilometres of its towns."""
         if km_from is None:
             return self.sections[ref]["name"]
         section = self.cover(ref, km_from, km_to)[0][0]
         highway = self.sections[section]["highway"]
-        text = (highway or self.sections[section]["name"]).split(",")[0] + ", " + km_text(km_from)
+        road = (highway or self.sections[section]["name"]).split(",")[0]
+        text, towns = f"{road}, {km_text(km_from)}", self._towns_on(fold(highway).replace(" ", "-") if highway else None)
         if km_to not in (None, km_from):
+            ends = [min(towns, key=lambda t: abs(t[0] - km), default=(math.inf, "")) for km in (km_from, km_to)]
+            if ends[0][1] != ends[1][1] and all(abs(t[0] - km) <= AT_TOWN for t, km in zip(ends, (km_from, km_to))):
+                return f"{road}, entre {both(ends[0][1], ends[1][1])}"
             return f"{text} a {km_text(km_to)}"
-        towns = self._towns_on(fold(highway).replace(" ", "-") if highway else None)
         before = max((t for t in towns if t[0] <= km_from), default=None)
         after = min((t for t in towns if t[0] > km_from), default=None)
         return f"{text}, entre {both(before[1], after[1])}" if before and after else text

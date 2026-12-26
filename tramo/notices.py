@@ -65,7 +65,7 @@ def check(draft, trips, now):
         raise Rejected(str(error)) from None
     return {**{k: draft[k] for k in ("section", "km_from", "km_to", "status", "source", "published_at")},
             "text": draft["text"].strip(), "url": draft["url"].strip(), "voices": draft.get("voices") or [], "auto": bool(draft.get("auto")),
-            "expires_at": expires_at, "confirmed_at": now, **{key: draft[key] for key in ("working", "vague", "causes", "sites", "codes") if draft.get(key)}}
+            "expires_at": expires_at, "confirmed_at": now, **{key: draft[key] for key in ("working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since") if draft.get(key)}}
 
 
 def spot(notice):
@@ -90,7 +90,7 @@ def public(notice, trips, now):
     """A notice as the web page and the API show it."""
     keep = ("id", "event", "section", "km_from", "km_to", "status", "text", "url",
             "published_at", "expires_at", "confirmed_at")
-    return {**{k: notice[k] for k in keep}, "source": says(notice), "auto": notice["auto"], "working": notice["working"], "vague": notice["vague"],
+    return {**{k: notice[k] for k in keep}, "heard_at": max([notice["published_at"], *(v.get("at", 0) for v in notice["voices"])]), "near": notice["near"], "source": says(notice), "auto": notice["auto"], "working": notice["working"], "vague": notice["vague"],
             "voices": [{"name": v["name"], "url": v["url"]} for v in notice["voices"]],
             "source_id": notice["source"], "status_text": STATUSES[notice["status"]],
             "where": trips.where(*spot(notice)), "expired": notice["expires_at"] <= now}
@@ -133,7 +133,7 @@ def board(store, trips, now, also=()):
     for history, pieces in on_screen(store, trips, now):
         latest, far = history[0], None
         shown, over = public(latest, trips, now), latest["status"] == "open"
-        if latest["status"] == "closed":
+        if latest["status"] == "closed" and not latest["vague"]:  # to close a whole stretch would leave far who is not
             far = trips.reach.after(pieces)
             if far:  # here the largest ones; all of them go together at the end
                 far = {**far, "towns": sorted(far["towns"], key=lambda t: not t["paved"])[:NAMED]}
@@ -146,7 +146,7 @@ def board(store, trips, now, also=()):
         states[trip] = worst_of(trips.by_id[trip]["routes"][0], events)
         states[trip]["detour"] = detour(trips, trip, events)
     # Two closures at the same time can leave far who neither of them leaves alone.
-    shut = [piece for e in events if e["state"] == "closed" for piece in trips.cover(*spot(e))]
+    shut = [piece for e in events if e["state"] == "closed" and not e["vague"] for piece in trips.cover(*spot(e))]
     return {"events": events, "trips": states, "reach": trips.reach.after(shut) if shut else None,
             "reports": reports.on_screen(store, trips, now)}
 
@@ -177,12 +177,20 @@ def correction(notice, trips, replay=False):
         "Antes de salir, confirma con Protección Civil."])
 
 
-def message(notice, trips, mine, replay=False, events=()):
+def no_other(notice, name):
+    """That no other way is known: if only the stretch is, it is not known either whether the usual one is cut."""
+    return (f"Falta saber el punto exacto. No encontramos otro camino a {name} que evite todo ese tramo." if notice["vague"] else
+            f"No conocemos otro camino a {name} que evite ese punto.")
+
+
+def message(notice, trips, mine, replay=False, events=(), more=False):
     """The Telegram text: status and place first, then who says so and when.
 
-    `mine` are the trips this person follows, among those the notice affects.
+    `mine` are the trips this person follows, among those the notice affects. `more`: they already have this notice, and
+    now there is more to tell.
     """
     lines = [REPLAY_LABEL, ""] if replay else []
+    lines += ["Ya hay más información de este aviso.", ""] if more else []
     lines += [f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
               f"{'Tu viaje' if len(mine) == 1 else 'Tus viajes'}: {trips.journeys(mine)}", "",
               notice["text"], "",
@@ -191,13 +199,13 @@ def message(notice, trips, mine, replay=False, events=()):
     if notice["auto"]:
         lines.append(f"Tramo lo publicó solo, {'porque varias fuentes dicen lo mismo' if notice['source'] == 'press' else 'con lo que publicó la autoridad'}.")
     if notice["status"] != "open":
-        lines.append(f"Vale hasta: {spoken_time(notice['expires_at'])}")
+        lines.append(f"{'Sin hora de reapertura' if notice['status'] == 'closed' else 'Nadie ha dicho cuándo termina'}. Si algo cambia, te escribo.")
     if notice["status"] == "closed":
         for trip in mine:
             other = detour(trips, trip, events)
             lines += ["", f"Otro camino a {trips.by_id[trip]['name']}, según INEGI: {spoken_way(other)}. "
                           "No sabemos cómo está hoy." if other else
-                      f"No conocemos otro camino a {trips.by_id[trip]['name']} que evite ese punto."]
+                      no_other(notice, trips.by_id[trip]["name"])]
     lines += ["", "Antes de salir, confirma con Protección Civil."]
     return "\n".join(lines)
 

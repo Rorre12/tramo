@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from tramo import civil
 from tramo.config import CHIAPAS, local, spoken_date, spoken_day, spoken_hour, spoken_time
-from tramo.notices import STATE_TEXT, closed, spoken_way, worst_of
+from tramo.notices import STATE_TEXT, closed, no_other, spoken_way, worst_of
 from tramo.trips import both
 from tramo.weather import by_day, departures, most_rain, strength, wet_points
 
@@ -96,7 +96,7 @@ def brief(trips, trip, leave_at, now, events, outlook):
                   f"Lo dice {event['source']}, {spoken_time(event['published_at'])}: {event['url']}"]
     if shut:
         lines.append(f"Otro camino que evita ese punto, según INEGI: {spoken_way(way)}. Llegas como {arrive} No sabemos cómo está hoy."
-                     if way["kind"] == "detour" else "No conocemos otro camino que evite ese punto.")
+                     if way["kind"] == "detour" else no_other(next(e for e in mine if e["status"] == "closed"), name))
     elif not mine:
         lines.append("Sin avisos de ese camino. Eso no quiere decir que esté abierto.")
     lines += [quoted(b) for b in civil.said(outlook.get("bulletins", []), trips, [way], now)]

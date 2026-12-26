@@ -1,4 +1,5 @@
-"""Build the trips from Tuxtla to every municipal seat of Chiapas, and the roads between any two of them.
+"""Build the trips from Tuxtla to every municipal seat of Chiapas and to other places where people go, and the roads
+between any two of them.
 
 Usage: python scripts/build_state.py RNC.gpkg
 
@@ -81,6 +82,30 @@ FORECAST = {"07125": "07080"}     # the SMN has no forecast for Honduras de la S
 # Usual ways that are not the fastest on paper: through Bochil, or by the free road.
 THROUGH = {68: "070130001"}
 FREE = {17, 46}
+# Where people also go and is not a municipal seat: (municipality, name, its key in the census or where the RNC has it,
+# what it is, other names). They go after the seats, and always in this order: their number is 200 and their place here.
+MORE = [
+    (97, "Puerto Arista", "070970002", "beach", ""), (97, "Boca del Cielo", "070970212", "beach", ""),
+    (97, "Paredón", "070970040", "beach", "Bahía de Paredón"),
+    (89, "Puerto Madero", "070890148", "beach", "San Benito, Puerto Chiapas, Playa Linda"),
+    (54, "Barra San José", (-92.6257, 14.922), "beach", "Barra de San José"), (69, "Chocohuital", (-93.3383, 15.602), "beach", ""),
+    (100, "Cascadas de Agua Azul", (-92.1138, 17.2573), "nature", "Agua Azul"), (77, "Misol-Ha", (-92.0002, 17.3923), "nature", "Cascada Misol Ha"),
+    (104, "El Chiflón", (-92.2735, 16.1895), "nature", "Cascadas El Chiflón"),
+    (99, "Lagos de Montebello", (-91.7624, 16.1411), "nature", "Montebello, Lagunas de Montebello"), (99, "Tziscao", "070990313", "nature", ""),
+    (99, "Lagos de Colón", (-91.8969, 15.828), "nature", ""), (115, "Las Nubes", (-91.3306, 16.1984), "nature", "Cascadas Las Nubes"),
+    (116, "Las Guacamayas", (-90.8614, 16.257), "nature", "Reforma Agraria"),
+    (61, "Sima de las Cotorras", (-93.4743, 16.8082), "nature", ""), (61, "El Aguacero", (-93.5265, 16.7587), "nature", "Cascada El Aguacero"),
+    (27, "El Chorreadero", (-92.9707, 16.7554), "nature", ""), (101, "Cañón del Sumidero", (-93.0949, 16.8285), "nature", "Miradores del Sumidero"),
+    (78, "Grutas de Rancho Nuevo", (-92.5843, 16.6708), "nature", "Rancho Nuevo"), (78, "El Arcotete", (-92.5843, 16.726), "nature", ""),
+    (65, "Ruinas de Palenque", (-92.0472, 17.4844), "ruins", "Zona arqueológica de Palenque"), (59, "Toniná", (-92.0085, 16.8989), "ruins", ""),
+    (59, "Bonampak", (-91.0637, 16.7078), "ruins", ""), (59, "Lacanjá Chansayab", "070590595", "nature", "Lacanjá"),
+    (59, "Frontera Corozal", "070590431", "town", "Yaxchilán"), (59, "Nueva Palestina", "070590418", "town", ""),
+    (107, "San Pedro Buenavista", "071070034", "town", ""), (107, "Revolución Mexicana", "071070200", "town", ""),
+    (108, "Jesús María Garza", "071080120", "town", ""), (106, "Pujiltic", "071060109", "town", "San Francisco Pujiltic"),
+    (96, "Petalcingo", "070960055", "town", ""), (31, "Bachajón", "070310009", "town", ""),
+    (37, "Huehuetán Estación", "070370059", "town", ""), (41, "El Triunfo", "070410081", "town", ""),
+    (111, "Navenchauc", "071110010", "town", ""), (61, "Ocuilapa de Juárez", "070610113", "town", "Ocuilapa"),
+]
 
 
 def slug(text):
@@ -130,8 +155,21 @@ class Roads:
                                        shapely.get_coordinates(shapely.get_point(self.lines, -1))):
             self.at[a], self.at[b] = first, last
 
-    def nearest(self, xy):
-        ids = list(self.at)
+    def joined(self, origin):
+        """The junctions that some road joins with another one."""
+        touching, seen, queue = defaultdict(list), {origin}, [origin]
+        for a, b in self.ends:
+            touching[a].append(b)
+            touching[b].append(a)
+        while queue:
+            for other in touching[queue.pop()]:
+                if other not in seen:
+                    seen.add(other)
+                    queue.append(other)
+        return seen
+
+    def nearest(self, xy, among=None):
+        ids = list(among or self.at)
         return ids[int(np.argmin(np.hypot(*(np.array([self.at[i] for i in ids]) - xy).T)))]
 
     def simplify(self, keep):
@@ -345,6 +383,17 @@ def main():
         name = seat["called"] = NAMES.get(m) or seat["called"]
         places.append({"id": slug(name), "name": name, "town": seat["id"], "region": region[m], "number": m,
                        "node": roads.nearest(seat["xy"]), "xy": seat["xy"]})
+    seats, whole_net = len(places), roads.joined(origin)
+    for i, (m, name, where, kind, also) in enumerate(MORE):
+        found = town[where] if isinstance(where, str) else None
+        if found:
+            found["called"] = name
+        xy = found["xy"] if found else np.array(to_m(*where))
+        places.append({"id": slug(name), "name": name, "town": found["id"] if found else f"07{m:03}9{i:03}", "region": region[m], "number": m,
+                       "node": roads.nearest(xy, whole_net), "xy": xy, "kind": kind, "called": also, "count": found["people"] if found else 0})
+        away = float(np.hypot(*(np.array(roads.at[places[-1]["node"]]) - xy)))
+        print(f"  {name}: its road is {away:.0f} m away")
+    assert len({p["id"] for p in places}) == len(places), "two places have the same name"
     bochil = {m: roads.nearest(town[t]["xy"]) for m, t in THROUGH.items()}
     roads.simplify({origin, *bochil.values(), *(p["node"] for p in places)})
     print(f"{len(roads.metres)} segments, {len(roads.ways)} ways between junctions, {time.time() - began:.0f} s")
@@ -352,38 +401,41 @@ def main():
     _, came = roads.travel(origin)
     _, free = roads.travel(origin, [s for s, toll in enumerate(roads.toll) if toll])
     for p in places:
-        if p["number"] in THROUGH:
+        if p["number"] in THROUGH and "kind" not in p:
             stop = bochil[p["number"]]
             _, onwards = roads.travel(stop)
             p["ways"] = [roads.way(came, origin, stop) + roads.way(onwards, stop, p["node"])]
         else:
-            p["ways"] = [roads.way(free if p["number"] in FREE else came, origin, p["node"])]
+            p["ways"] = [roads.way(free if p["number"] in FREE and "kind" not in p else came, origin, p["node"])]
 
-    # The best way that avoids each long section of the usual one.
+    # The best way that avoids each long section of the usual one. The seats go first and alone: the other places cut the
+    # roads in more pieces, and the ways to a seat are not to depend on them.
+    for group in (places[:seats], places[seats:]):
+        sections, usual = split(roads, [p["ways"][0] for p in group], {origin} | {p["node"] for p in group})
+        users = defaultdict(list)
+        for p, used in zip(group, usual):
+            for i, _ in used:
+                users[i].append(p)
+        avoided = [i for i, piece in enumerate(sections)
+                   if sum(roads.metres[s] for s, _ in piece if roads.kind[s] in OPEN_ROAD) >= WORTH_AVOIDING_M]
+        for i in avoided:
+            best, came = roads.travel(origin, [s for s, _ in sections[i]], [p["node"] for p in users[i]])
+            for p in users[i]:
+                if p["node"] in best:
+                    p.setdefault("detours", {})[i] = roads.way(came, origin, p["node"])
+        for p in group:
+            p["ways"] += few(roads, sections, p.get("detours", {}))
+        print(f"{len(sections)} usual sections, {len(avoided)} avoided one by one, {time.time() - began:.0f} s")
+
     keep = {origin} | {p["node"] for p in places}
-    sections, usual = split(roads, [p["ways"][0] for p in places], keep)
-    users = defaultdict(list)
-    for p, used in zip(places, usual):
-        for i, _ in used:
-            users[i].append(p)
-    avoided = [i for i, piece in enumerate(sections)
-               if sum(roads.metres[s] for s, _ in piece if roads.kind[s] in OPEN_ROAD) >= WORTH_AVOIDING_M]
-    for i in avoided:
-        best, came = roads.travel(origin, [s for s, _ in sections[i]], [p["node"] for p in users[i]])
-        for p in users[i]:
-            if p["node"] in best:
-                p.setdefault("detours", {})[i] = roads.way(came, origin, p["node"])
-    for p in places:
-        p["ways"] += few(roads, sections, p.get("detours", {}))
-    print(f"{len(sections)} usual sections, {len(avoided)} avoided one by one, {time.time() - began:.0f} s")
-
     every = [p["ways"][0] for p in places] + [w for p in places for w in p["ways"][1:]]
     known = {s for way in every for s, _ in way}
     roads.open_to_all(known)
     more = [way for node in sorted(keep) for way in roads.tree(node, keep)]
     print(f"{len(more)} ways between the other places, {sum(roads.metres[s] for s in {s for way in more for s, _ in way} - known) / 1000:.0f} km "
           f"of new roads, {time.time() - began:.0f} s")
-    whole, _ = split(roads, every, keep)
+    old = places[:seats]  # what is not a seat does not change how a road is called, nor its kilometres
+    whole, _ = split(roads, [p["ways"][0] for p in old] + [w for p in old for w in p["ways"][1:]], {origin} | {p["node"] for p in old})
     sections, split_ways = split(roads, every + more, keep)
     told = {i for used in split_ways[:len(every)] for i, _ in used}
     for i, piece in enumerate(sections):  # a one-way road that only the others use goes the way that cars go
@@ -533,8 +585,9 @@ def save(db, roads, places, sections, towns, parents):
         municipality = p["town"][:5]
         routes = [[f"{'' if forwards else '-'}{out[i]['id']}" for i, forwards in r] for r in p["routes"]]
         listed.append({"id": p["id"], "name": p["name"], "region": p["region"], "town": p["town"],
-                       "forecast": FORECAST.get(municipality, municipality), "also": ALSO.get(p["number"], ""),
-                       "lon": round(float(lon), 5), "lat": round(float(lat), 5), "routes": routes})
+                       "forecast": FORECAST.get(municipality, municipality), "also": p["called"] if "kind" in p else ALSO.get(p["number"], ""),
+                       "lon": round(float(lon), 5), "lat": round(float(lat), 5), "routes": routes,
+                       **({"kind": p["kind"], "number": 200 + len(listed) - sum("kind" not in q for q in places), "people": p["count"]} if "kind" in p else {})})
     OUT.write_text(json.dumps({"source": "INEGI, Red Nacional de Caminos 2026", "places": listed,
                                "sections": {s["id"]: s for s in out}}, ensure_ascii=False, separators=(",", ":")),
                    encoding="utf-8")

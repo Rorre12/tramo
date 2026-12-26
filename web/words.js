@@ -14,5 +14,7 @@ export function t(parts, ...pieces) {
 }
 /** What the server says, always in Spanish and with few forms: where a notice is, the name of a way, a cause. */
 export const heard = text => english && text ? HEARD.reduce((said, [form, words]) => said.replace(form, words), text) : text
+/** What a notice says without the state it starts with, when the state is already written above it. */
+export const rest = text => { const said = heard(text).replace(/^(?:Cierre total|Paso en un carril|Fully closed|One lane open)(?:, | )(?=\S)/, ''); return said[0].toUpperCase() + said.slice(1) }
 /** The words of an authority are never translated: the browser and the screen reader have to know in which language they are. */
 export const VERBATIM = english ? { lang: 'es' } : {}

@@ -60,6 +60,9 @@ class English(unittest.TestCase):
         for status in ("closed", "one_lane", "caution", "open"):
             for cause in (None, *desk.BECAUSE):
                 cls.said.add(desk.told(status, [{**voice, "causes": [cause] if cause else []}, {**voice, "name": "N+", "causes": []}], working=True, vague=True))
+            note = [{"kind": "foot", "by": "El Orbe"}, {"kind": "falling", "by": "El Orbe"}, {"kind": "later", "by": "N+", "day": "2026-12-09"}]
+            for notes in (note, note[1:], note[::2]):
+                cls.said.add(desk.told(status, [{**voice, "official": True, "causes": ["slide"]}], vague=True, near="Rancho de Don Germán", notes=notes))
             for count in (1, 2):
                 cls.said.add(notices.quoting([{**voice, "name": str(i)} for i in range(count + 1)], False))
         cls.said |= set(reports.KINDS.values())

@@ -56,6 +56,8 @@ export function corners(trip, whole) {
   const all = trip.ways.flatMap(w => w.line), x = all.map(p => p[0]), y = all.map(p => p[1])
   return [[Math.min(...x), Math.min(...y)], [Math.max(...x), Math.max(...y)]]
 }
+/** Whether a place is after a closure: nobody knows at what time you would get there. */
+export const beyond = (way, km) => way.state === 'closed' && way.shut != null && km > way.shut
 /** Where a notice is on this way, or null if it is on another road. */
 export function kmOfEvent(way, event) {
   const line = event.lines[event.lines.length >> 1], point = event.point ?? line[line.length >> 1], km = kmOf(way, point)

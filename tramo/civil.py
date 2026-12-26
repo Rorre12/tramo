@@ -25,11 +25,16 @@ def flat(text):
     return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
 
 
+def seats(trips):
+    """The towns that give their name to a municipality, without the beaches, the waterfalls and the rest."""
+    return [place for place in trips.all if "kind" not in place]
+
+
 @lru_cache(maxsize=1)
 def _towns(trips):
     """({name: code of its municipality}, the pattern that finds them)"""
     names = {}
-    for place in trips.all:
+    for place in seats(trips):
         for name in (place["name"], *place["also"].split(",")):
             if name.strip():
                 names.setdefault(flat(name.strip()), place["forecast"])
@@ -48,7 +53,7 @@ def towns_in(sentence, trips):
 
 @lru_cache(maxsize=1)
 def _named(trips):
-    return {place["forecast"]: place["name"] for place in trips.all} | {ORIGIN: "Tuxtla"}
+    return {place["forecast"]: place["name"] for place in seats(trips)} | {ORIGIN: "Tuxtla"}
 
 
 def clip(text):

@@ -6,11 +6,12 @@ not the words of whoever wrote it. What the text does not say is left out: here 
 import heapq
 import math
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 from functools import lru_cache
 
-from tramo.civil import NOT_A_TOWN, ORIGIN, flat
+from tramo.civil import NOT_A_TOWN, ORIGIN, flat, seats
 from tramo.config import local
 from tramo.kilometre import find_kms, metres_between
 from tramo.trips import UnknownPlace, fold
@@ -57,6 +58,16 @@ SOLVED = re.compile(rf"(?:\b(?:retir(?:o|aron|ada|ado|adas|ados)|removi(?:o|eron
 WORKING = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|iniciaron|trabajos|labores|maniobras|maquinaria|a la espera de)\b[^.;]{0,90}\b(?:retir(?:o|ar|an|ando)|remocion|remover|"
                      r"limpieza|liberar|liberacion|despejar|restablecer|rehabilitar|rehabilitacion|reparacion|acondicionamiento|trasiego)\b|\bmaquinaria\b[^.;]{0,50}\b(?:traslad|trabaj|permanec|labor)")
 NOW = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|retiran?|atienden?|permanecen?|se encuentran?|se reporta|se registran?)\b")
+# What whoever goes there has to know, besides that it is closed: nobody crosses on foot either, more of the hill can
+# come down, and the cleaning has not started
+NOTES = {
+    "foot": re.compile(r"\bprohib\w*[^.;]{0,90}\ba pie\b|\bno (?:se )?(?:puede[n]?|permite[n]?|hay paso|intent\w+|cru\w+|pas\w+)\b[^.;]{0,50}\b(?:ni(?: siquiera)?|incluso|tampoco) a pie\b"),
+    "falling": re.compile(r"\b(?:tem(?:e|en|er|or|ia|ian)|riesgos?|peligro|posib\w+|podri?an?|puede[n]?|pudier\w+|amenaz\w+|persist\w+|siguen?|continuan?|aun|todavia)\b[^.;]{0,60}"
+                          r"\b(?:nuevos?|nuevas|otr[oa]s?|mas)\b[^.;]{0,25}\b(?:derrumb|desprend|desliz|desgaj|deslav|caidas? de|rocas|piedras)|\b(?:siguen?|continuan?|aun|todavia) (?:cayendo|la caida de) "),
+    "later": re.compile(r"\b(?:programad[oa]s?|(?:inici|comenz|empez|realiz|reanud|retom|continu)ar(?:a|an|ia|ian))\b[^.;]{0,60}\b(?:primeras? horas?|al? amanecer|manana temprano|dia siguiente)\b(?: (?:de |del )?(?:hoy|manana|dia siguiente))?"),
+}
+ONLY = re.compile(r"\b(?:solo|solamente|unicamente|salvo|excepto)\b")
+NOT_FEARED = re.compile(r"\b(?:sin|descart\w+|no (?:hay|existe[n]?|se (?:observa|reporta|registra)n?)|evitar|prevenir)\W+(?:\w+\W+){0,4}$")
 CAUSES = {
     "slide": r"derrumb|desliza|deslizo|deslave|desgaj|caida de (?:rocas|piedras|material)|\brocas\b|\btalud|remocion de",
     "sink": r"hundimi|hundi[oe]|socav|(?<!arbol )(?<!arboles )colaps|\bgrieta|agriet|\bcedio|\bcedieron|fractura",
@@ -112,8 +123,10 @@ NAME = rf"{WORD}(?: (?:(?:de|del|la|las|el|los) ){{0,2}}{WORD})*"
 DASHED = re.compile(rf"({NAME}(?:\s*-\s*{NAME})+)")
 BETWEEN = re.compile(rf"\b(?:entre|une|conecta|comunica)\b(?: con)?(?: a)?(?: los?| las?)?(?: municipios?| cabeceras?| ciudad(?:es)?)?(?: de)? ({NAME}) (?:y|e|con)(?: el municipio de)? ({NAME})")
 FROM_TO = re.compile(rf"\b(?:de|desde) ({NAME}) (?:a|hacia|hasta) ({NAME})")
-SITE = re.compile(rf"\b(?:altura|cerca|proximidades|inmediaciones|frente|crucero|entronque|caseta(?: de cobro)?|comunidad|rancheria|ribera|ejido|poblado|localidad|colonia|puente|arroyo|vado|rancho|finca)"
-                  rf"(?: (?:de|del|a|la|el|los|las|al|en|comunidad|rancheria|ribera|ejido|poblado|colonia|capilla|puente|arroyo|caseta|crucero))* ({NAME}|[A-Z]\w+)")
+CALLED = r"(?:conocid[oa] como|denominad[oa]|llamad[oa])"
+SITE = re.compile(rf"\b(?:altura|cerca|proximidades|inmediaciones|frente|crucero|entronque|caseta(?: de cobro)?|comunidad|rancheria|ribera|ejido|poblado|localidad|colonia|puente|arroyo|vado|rancho|finca|"
+                  rf"(?:punto|lugar|paraje|sitio|zona|tramo|curva|cerro|predio)(?= {CALLED}))"
+                  rf"(?: (?:de|del|a|la|el|los|las|al|en|comunidad|rancheria|ribera|ejido|poblado|colonia|capilla|puente|arroyo|caseta|crucero|rancho|finca|{CALLED}))* ({NAME}|[A-Z]\w+)")
 BYPASS = re.compile(r"\blibramiento\b[^.;]{0,80}\bk(?:ilometro|m)s?\b|\bk(?:ilometro|m)s?\b[^.;]{0,60}\blibramiento\b")
 LABEL = re.compile(r"^(?:La|El|Los|Las|En|Carretera|Autopista|Tramo|Federal|Estatal|Libramiento|Via|Cierran?|Cierre|Total|Bloqueo|Reabren?|Liberan|Hay|Circulacion|Sobre|Punto|Dos|Tres|Por|Con|De|Del|A|Al)\s+(?=[A-Z])")
 OFFICE = re.compile(rf"\bProteccion Civil(?: Municipal| Estatal)?(?: (?:y|e) \w+)? (?:de|en) ({NAME})")
@@ -178,12 +191,12 @@ class Map:
             for town in section["towns"]:
                 self.spots[fold(town["name"])].append((section["id"], town["m"], town["people"], town["seat"], town["id"][:5]))
         self.seats, self.codes = {}, {}
-        for place in reversed(trips.all):
+        for place in reversed(seats(trips)):
             for name in filter(None, map(fold, (place["name"], *place["also"].split(",")))):
                 self.seats[name], self.codes[name] = place["id"], place["town"][:5]
         for name in ("tuxtla gutierrez", "tuxtla"):
             self.codes[name] = ORIGIN
-        self.main = {place["town"][:5]: fold(place["name"]) for place in reversed(trips.all)} | {ORIGIN: "tuxtla"}
+        self.main = {place["town"][:5]: fold(place["name"]) for place in reversed(seats(trips))} | {ORIGIN: "tuxtla"}
         self.road_of = {section: key for key, sections in trips.highways.items() for section in sections}
         self.roads = {}  # {road: {town or end: km}}
         for key, sections in trips.highways.items():
@@ -589,6 +602,35 @@ def _facts(sentence, today, world):
             "office": [t for at in OFFICE.finditer(capitals(sentence)) if (t := world.named(at[1])) in world.codes]}
 
 
+def notes(text, at):
+    """What else is said for whoever goes there: [{"kind": "foot"}, {"kind": "later", "day": "2026-12-26"}, ...]"""
+    text, found = lower(text), []
+    for kind, words in NOTES.items():
+        for said in words.finditer(text):
+            if kind == "foot" and ONLY.search(said[0]) or kind == "falling" and NOT_FEARED.search(text[:said.start()]):
+                continue
+            if kind != "later":
+                found.append({"kind": kind})
+                break
+            whole = text[max(text.rfind(".", 0, said.start()), text.rfind(";", 0, said.start())) + 1:said.end()]
+            if not re.search(rf"{CLEAR}|\b(?:retirar|liberar|liberacion|maniobras|labores|trabajos|maquinaria)\b", whole):
+                continue
+            next_day = re.search(r"dia siguiente|(?<!la )\bmanana\b", said[0]) or not said[0].endswith("hoy") and local(at).hour >= 12
+            found.append({"kind": kind, "day": (local(at).date() + timedelta(days=bool(next_day))).isoformat()})
+            break
+    return found
+
+
+def spelled(site, text):
+    """A place as the text writes it, with its accents and capitals: 'rancho san jose' -> 'Rancho San José'"""
+    text = unicodedata.normalize("NFC", text)
+    plain = lower(text)
+    at = re.search(r"\W+".join(map(re.escape, site.split())), plain) if len(plain) == len(text) else None
+    name = " ".join(text[at.start():at.end()].split()) if at else site
+    first = re.search(r"\b(?:La|El|Los|Las) +$", text[:at.start()]) if at else None  # "a la altura de La Ventana": it is part of the name
+    return (first[0].strip() + " " if first else "") + " ".join(w if w in JOINS else w[:1].upper() + w[1:] for w in (name.lower() if name.isupper() else name).split())
+
+
 def _halves(sentence, today, world):
     """The facts of a sentence, or of each half if it tells two: 'a slide closes one road and a sinkhole, another'."""
     joined = [at.span() for at in BETWEEN.finditer(capitals(sentence))]
@@ -685,13 +727,19 @@ def read(title, body, at, trips):
     found = []
     if heading and claims and (not claims[0]["status"] or heading == "open" and len(claims) == 1 and claims[0]["status"] != "one_lane"):
         claims[0].update(status=heading, working=claims[0]["working"] and heading != "open")
+    whole, several = f"{title or ''}. {body}", sum(bool(c["status"]) for c in claims) > 1
     for claim in claims:
+        claim["notes"] = notes(claim["text"] if several else whole, at) if claim["status"] != "open" else []
+        if any(note["kind"] == "later" for note in claim["notes"]):
+            claim["working"] = False  # the machines are there and wait for the light
+        near = next((s for s in claim["sites"] if not any(s in ends for ends in claim["ends"])), None)  # not the end of a road
+        claim["near"] = spelled(near, claim["text"]) if near else ""
         if not claim["status"] and claim["working"] and (claim["still"] or claim["causes"]):
             claim["status"] = "caution"  # it says that they work there, and not how the road is
         if not claim["status"]:
             continue
         claim = locate(claim, world)
         if claim["how"]:
-            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working")} |
+            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working", "notes", "near")} |
                          {"who": claim["who"] or everyone})
     return found

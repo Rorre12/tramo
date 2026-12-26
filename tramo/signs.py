@@ -24,9 +24,10 @@ def of(store, notice, now):
     """What is told of a case after its last notice: {"kind", "text", "by", "at", "sure"}, or None."""
     if notice["status"] not in ASKED:
         return None
-    # A new notice is a new word of who knows: what was answered before it does not count any more
-    said = store.signs(notice["event"], max(now - LIFE, notice["confirmed_at"]))
-    count, moves = Counter(s["kind"] for s in said), notice["status"] == "closed" and traffic.moves(store, notice["event"], notice["confirmed_at"], now)
+    # A new notice is a new word of who knows: what was answered before it does not count any more, unless it only adds something
+    since = notice.get("since") or notice["confirmed_at"]
+    said = store.signs(notice["event"], max(now - LIFE, since))
+    count, moves = Counter(s["kind"] for s in said), notice["status"] == "closed" and traffic.moves(store, notice["event"], since, now)
     # Two that disagree say nothing good: with as many of each, the worst one
     kind = max(("closed", "one_lane", "open"), key=lambda k: (count[k], k == "closed", k == "one_lane")) if count else "open"
     if not count and not moves:
