@@ -4,7 +4,7 @@
 
 *Tramo avisa a estudiantes foráneos de Chiapas, México, si su carretera está abierta y qué fuente oficial lo dice.*
 
-**Use it: [tramo-production.up.railway.app](https://tramo-production.up.railway.app)** · Telegram: [@tramo_chiapas_bot](https://t.me/tramo_chiapas_bot)
+**Use it: [tramo-production.up.railway.app](https://tramo-production.up.railway.app)** · Telegram: [@tramo_chiapas_bot](https://t.me/tramo_chiapas_bot) · **[Watch the demo (2:22)](https://youtu.be/gUaEz7Fm2BE)**
 
 The page speaks Spanish and English. Built for Cosmo Hacks 2026 (19 December 2026 to 18 January 2027), College/University division.
 
