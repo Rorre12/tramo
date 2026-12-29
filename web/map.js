@@ -2,7 +2,7 @@
 // and the rain that is expected at the hour in which the van is where you left it.
 import * as maplibregl from './vendor/maplibre/maplibre-gl.mjs'
 import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, people, put, shortHour, when } from './common.js'
-import { FAR_NOTE, farRows, farText } from './far.js'
+import { farRows, farText } from './far.js'
 import { calm, clamp, fit, mix, smooth } from './motion.js'
 import { drawCar, parked } from './car.js'
 import { RAIN, beyond, corners, hourly, minuteAt, passing, pointAt, strength, sunAt } from './way.js'
@@ -438,8 +438,10 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
         : tip(r.point, t`Zona de derrumbe`, [t`Registrada en este tramo de la carretera.` + wet], [t`SCT e IMT, 2011. Dice dónde se ha caído el cerro, no si hoy hay peligro.`])
     }
     if (town) {
-      const at = lost[town.properties.i], then = at.after == null ? at.paved ? t`no tiene otro camino de pavimento` : t`no tiene otro camino en el mapa` : supposed ? t`sería ${at.after_town}, a ${at.after} min` : t`es ${at.after_town}, a ${at.after} min`
-      return tip(at.point, at.name, [(supposed ? t`${people(at.people)}. Su pueblo grande más cercano es ${at.town}, a ${at.before} min. Si se cierra ahí, ${then}.` : t`${people(at.people)}. Su pueblo grande más cercano era ${at.town}, a ${at.before} min. Con el cierre, ${then}.`) + (at.dirt != null && at.dirt < (at.after ?? 1e9) - 4 ? ' ' + t`Por terracería, ${at.dirt} min.` : '')], FAR_NOTE, true)
+      const at = lost[town.properties.i], shut = board.events.filter(e => e.state === 'closed' && !e.vague), where = shut.length === 1 && heard(shut[0].where).split(/, (?:entre|between) /)[0]
+      const nearest = at.after == null || at.after_town === at.town ? t`Su pueblo grande es ${at.town}.` : supposed ? t`Hoy le queda cerca ${at.town}; con el cierre, ${at.after_town}.` : t`Antes le quedaba cerca ${at.town}; ahora, ${at.after_town}.`
+      return tip(at.point, at.name, [supposed ? t`Si se cierra ahí, su camino se alarga:` : where ? t`El cierre no es aquí, es en ${where}. Por eso su camino se alarga:` : t`El cierre no es aquí, pero su camino se alarga:`, farRows([{ ...at, name: t`A un pueblo grande` }]),
+        `${people(at.people)}. ${nearest}` + (at.dirt != null && at.dirt < (at.after ?? 1e9) - 4 ? ' ' + t`Por terracería, ${at.dirt} min.` : '')], t`Pueblo grande: 10,000 habitantes o más. Es un cálculo con el mapa de INEGI, no un reporte.`, true)
     }
     if (shown.weak) { const at = snap(e, under(e, ['weak'])) ?? snap(e, under(e, ['trip', 'after', 'others', 'roads'])); if (at) return ask(at) }
     if (place && place.properties.id !== trip?.id) return onplace(place.properties.id)

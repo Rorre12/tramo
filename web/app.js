@@ -393,13 +393,13 @@ const roughly = x => { const step = x < 20 ? 1 : x < 50 ? 5 : 10; return number(
 /** Who says it: the authority or, if the media quote it, a link to each one. */
 const sources = e => e.voices?.length ? e.voices.flatMap((v, i) => [i ? ', ' : '', link(v.url, v.name)]) : [link(e.url, heard(e.source))]
 /** An authority says that a road is closed and almost never until when: the hour at which a notice expires is ours, and is not the one of the road. */
-const untilWhen = e => e.state === 'closed' ? t`Sin hora de reapertura.` + ' ' : ['one_lane', 'caution'].includes(e.state) ? t`Nadie ha dicho cuándo termina.` + ' ' : ''
+const untilWhen = e => e.state === 'closed' ? (board.now - e.began_at > 6 * 3600 ? t`Cerrada desde ${dot(when(e.began_at, board.now))}` + ' ' : '') + t`Sin hora de reapertura.` + ' ' : ['one_lane', 'caution'].includes(e.state) ? t`Nadie ha dicho cuándo termina.` + ' ' : ''
 function notice(e) {
   const far = e.reach?.paved.places ? e.reach.paved : e.reach?.any
   return el('section', { class: `notice ${e.state}`, id: 'notice-' + e.event }, el('h2', {}, icon(e.state, 22), STATE[e.state]), el('p', {}, el('b', {}, heard(e.where))), el('p', e.auto ? {} : VERBATIM, e.auto ? plain(e.text) : e.text),
     e.sign ? el('p', { class: 'seems' }, icon('said', 18), el('span', {}, el('b', {}, dot(heard(e.sign.text)) + ' '), heard(e.sign.by))) : null,
     el('p', { class: 'until' }, untilWhen(e) + t`Última noticia ${ago(e.heard_at ?? e.published_at, board.now)}` + ': ', ...sources(e), '.'),
-    e.reach ? fold('far-' + e.event, 'people', t`A quién le queda lejos`, far.places === 1 ? t`Una localidad, ${people(far.people)}` : far.places ? t`${number(far.places)} localidades, ${people(far.people)}` : t`Localidades sin otro camino`, ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
+    e.reach ? fold('far-' + e.event, 'people', t`A quién le queda lejos`, far.places === 1 ? t`Una localidad, ${people(far.people)}` : far.places ? t`${number(far.places)} localidades, ${people(far.people)}` : t`Localidades sin otro camino`, e.expired ? null : el('p', {}, t`Son los círculos rojos del mapa. El cierre no es ahí, pero les alarga el camino.`), ...farText(e.reach, e.expired).map(text => el('p', {}, text)), farRows(e.reach.towns),
       e.expired ? null : el('button', { type: 'button', class: 'see', onclick: () => look(e) }, icon('map', 18), t`Verlos en el mapa`), el('p', { class: 'soft' }, FAR_NOTE)) : null,
     e.history.length ? fold('before-' + e.event, 'clock', t`Antes de esto`, e.history.length === 1 ? t`Un aviso anterior` : t`${e.history.length} avisos anteriores`, el('ul', { class: 'plain' }, ...e.history.map(n => el('li', {}, `${when(n.published_at, board.now)}: `, el('span', n.auto ? {} : VERBATIM, n.auto ? heard(n.text) : n.text), ' ', link(n.url, t`Fuente`))))) : null)
 }

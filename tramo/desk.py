@@ -12,6 +12,7 @@ import threading
 from collections import Counter
 
 from tramo import civil, claims, instagram, same, signs
+from tramo.config import local
 from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, check, on_screen, quoting, spot
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
@@ -31,17 +32,38 @@ WHY = {"no exact place": "Ninguna dice el lugar exacto.",
        "withdrawn": "Ahí retiraste un aviso hace poco.", "off": "La publicación automática está apagada."}
 
 
+# What a notice adds, in the order in which it is told, and what each one leaves without sense
+ORDER = {"lane": ("foot", "later"), "foot": (), "rocks": ("falling",), "falling": (), "later": (), "light": (), "opens": ()}
+
+
 def and_list(words):
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} y {words[-1]}"
 
 
-def added(notes):
-    """What else is known, and who says it: 'Diario de Chiapas agrega que no se puede cruzar ni a pie y puede caer más material.'"""
-    by = {}
-    for note in notes:
-        by.setdefault(note["by"], []).append({"foot": "no se puede cruzar ni a pie", "falling": "puede caer más material"}.get(note["kind"]) or
-                                             "la limpieza empezaría el {2} de {1} temprano".format(*(int(n) if i != 1 else claims.MONTHS[int(n) - 1] for i, n in enumerate(note["day"].split("-")))))
-    return [f"{who} agrega que {and_list(said)}." for who, said in by.items()]
+def phrase(note):
+    """What a note says, to go inside a sentence."""
+    day = "day" in note and "{2} de {1}".format(*(int(n) if i != 1 else claims.MONTHS[int(n) - 1] for i, n in enumerate(note["day"].split("-"))))
+    return {"foot": "no se puede cruzar ni a pie", "falling": "puede caer más material", "rocks": "sigue cayendo material", "lane": "ya limpiaron un carril",
+            "light": f"primero pasarían autos y camionetas{', si el clima lo permite' if note.get('weather') else ''}",
+            "later": f"la limpieza empezaría el {day} temprano", "opens": f"esperan abrir el {day}"}[note["kind"]]
+
+
+def added(notes, main=()):
+    """What else is known. What the source of the notice says goes alone, and the rest with its name:
+    'Ya limpiaron un carril, pero sigue cayendo material. Diario de Chiapas agrega que no se puede cruzar ni a pie.'"""
+    by, lines = {}, []
+    for note in sorted(notes, key=lambda n: list(ORDER).index(n["kind"])):
+        by.setdefault("" if note["by"] in main else note["by"], []).append(note)
+    for who, mine in sorted(by.items(), key=lambda item: item[0] != ""):
+        said = {n["kind"]: phrase(n) for n in mine}
+        if who:
+            lines.append(f"{who} agrega que {and_list(list(said.values()))}")
+            continue
+        if "lane" in said:
+            lines.append(f"{said.pop('lane')}, pero {said.pop('rocks', None) or said.pop('falling', None) or 'todavía no abren'}")
+        now = [said.pop(kind) for kind in ("foot", "rocks", "falling") if kind in said]
+        lines += ([and_list(now)] if now else []) + list(said.values())
+    return [f"{line[0].upper()}{line[1:]}." for line in lines]
 
 
 def told(status, voices, causes=(), working=False, vague=False, place_by=None, near="", notes=()):
@@ -52,9 +74,9 @@ def told(status, voices, causes=(), working=False, vague=False, place_by=None, n
     start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, STATUSES[status])
     said = [{**v, "who": []} for v in voices] if any(v["official"] for v in voices) else voices  # it does not quote itself
     by = f", cerca de {near}" if near and vague and status != "open" else ""
-    return " ".join([f"{start}{because}{by}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open")
+    return " ".join([f"{start}{because}{by}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open" and not any(n["kind"] == "lane" for n in notes))
                     + ([f"El lugar exacto lo da {place_by}."] if place_by else ["Todavía no se sabe el punto exacto."] if vague and status != "open" else [])
-                    + (added(notes) if status != "open" else []))
+                    + (added(notes, {v["name"] for v in voices if v["official"] or len(voices) == 1} | {OFFICIAL["pc"] for v in voices if "pc" in v["who"]}) if status != "open" else []))
 
 
 def doubt(why, voices, status=None):
@@ -133,7 +155,8 @@ class Desk:
         return self.clock.now() < self._hunt_until
 
     def voices(self, now, settled):
-        """What every source said in the last hours, without what a person withdrew."""
+        """What every source said in the last hours, without what a person withdrew. A medium that tells today how the road
+        was yesterday is heard as yesterday: it does not say that it is still so."""
         found, gone = [], {n["id"]: n["withdrawn"] for n in self.store.changed_since(now - same.WINDOW) if n["withdrawn"]}
         for article in self.store.articles(now - same.WINDOW):
             outlet = OUTLETS.get(article["outlet"])
@@ -143,7 +166,7 @@ class Desk:
                 key = article["key"], number
                 if settled.get(key, {}).get("notice") in gone:
                     continue
-                found.append({**claim, "key": key, "article": article["key"], "article_marks": article["marks"], "at": article["at"],
+                found.append({**claim, "key": key, "article": article["key"], "article_marks": article["marks"], "at": claims.how_it_was(claim, article["at"]) if outlet else article["at"],
                               "outlet": article["outlet"], "owner": outlet.owner if outlet else article["outlet"].split(":")[0], "official": not outlet, "live": article["outlet"] == instagram.OUTLET, "working": claim.get("working", False),
                               "name": outlet.name if outlet else OFFICIAL[article["outlet"]], "url": article["key"].split("#")[0]})
         return found
@@ -173,7 +196,8 @@ class Desk:
 
         Returns what it did: [("publish", notice), ("complete", notice), ("backed", notice), ("renew", notice), ("ask", draft),
         ("note", draft), ...]. A case that opens or changes, and what completes it, is told to the travellers and to the
-        editors. That somebody else confirms it, or a question, only to the editors, and the others to nobody.
+        editors. That it goes on the same, only to who has heard nothing for hours. That somebody else confirms it, or a
+        question, only to the editors, and the others to nobody.
         """
         with self._busy:
             now, mark = self.clock.now(), self.store.mark()
@@ -237,7 +261,7 @@ class Desk:
             exact = same.complete(voice, (), same.model(), world)[0] if voice["how"] in same.EXACT else None
             new_cause = status != "open" and same.another(voice["causes"], case["causes"])
             better = {"place": exact, "vague": False} if exact and case["vague"] else {}
-            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and not self._news(case, [voice]) and (voice["at"] - case["at"] < AGAIN or status == "open"):
+            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and not self._news(case, [voice], now) and (voice["at"] - case["at"] < AGAIN or status == "open"):
                 self.store.settle(key, notice=case["id"])
                 return None
             if not self.alone:
@@ -246,7 +270,7 @@ class Desk:
             self.store.settle(key, notice=notice["id"])
             if status != case["status"] or new_cause:
                 return "publish", notice
-            return "complete" if better or self._news(case, [voice]) else "renew", notice  # that they work there is seen in the page
+            return "complete" if better or self._news(case, [voice], now) else "renew", notice  # that they work there is seen in the page
         if case:
             self.store.settle(key, notice=case["id"])
             return None
@@ -281,7 +305,7 @@ class Desk:
         said = [{key: v[key] for key in ("name", "url", "at", "who")} for v in ([voice] if voice.get("official") else []) + ([place_by] if place_by else [])]
         everyone = list({v["name"]: v for v in (*voices, *said)}.values())[:MOST]
         near = near or voice.get("near", "")
-        notes = [*notes, *self._news({"notes": notes, "working": working}, [voice])] if status != "open" else []
+        notes = self._notes(notes, [voice], working, now) if status != "open" else []
         text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"], near, notes)
         return self.store.add_notice(check({**place, "status": status, "hours": LASTS, "text": text, "source": "pc", "url": voice["url"], "published_at": min(at, now), "auto": True,
                                             "voices": everyone if len(everyone) > 1 else [], "vague": vague, "working": working and status != "open", "near": near, "notes": notes, "placed": place_by and place_by["name"],
@@ -295,17 +319,26 @@ class Desk:
                           case["vague"] if vague is None else vague, place_by, case["event"], [{"name": OFFICIAL["pc"], "url": voice["url"], "at": at, "who": []}] + backing,
                           list(voice["causes"]) if not case["causes"] or same.another(voice["causes"], case["causes"]) else case["causes"],
                           list(dict.fromkeys((*case["sites"], *voice["sites"]))), list(dict.fromkeys((*case["codes"], *voice["codes"]))),
-                          near=case["near"], notes=[n for n in case["notes"] if n["kind"] != "later" or not voice["working"]] if status in (None, case["status"]) else ())
+                          near=case["near"], notes=case["notes"] if status in (None, case["status"]) else ())
 
-    def _news(self, case, voices):
+    def _news(self, case, voices, now):
         """What some voices say for whoever goes there that the case does not have yet."""
         have, found = {n["kind"] for n in case["notes"]} | ({"later"} if case["working"] else set()), []
-        for voice in voices:
+        have |= {kind for one in have for kind in ORDER[one]}
+        for voice in sorted(voices, key=lambda v: (not v["official"], -v["at"])):
             for note in voice.get("notes") or ():
-                if note["kind"] not in have:
-                    have.add(note["kind"])
-                    found.append({**note, "by": voice["name"]})
+                if note["kind"] not in have and note.get("day", "9") >= local(now).date().isoformat():
+                    have |= {note["kind"], *ORDER[note["kind"]]}
+                    found.append({**note, "by": OFFICIAL["pc"] if voice["official"] else voice["name"], "at": voice["at"]})
         return found
+
+    def _notes(self, had, voices, working, now):
+        """What is known now: what was, with who says it last, and the news. What time or something newer denies is left out."""
+        news, today = self._news({"notes": had, "working": working}, voices, now), local(now).date().isoformat()
+        again = {n["kind"]: v["at"] for v in voices if v["official"] for n in v.get("notes") or ()}
+        kept = [{**n, "by": OFFICIAL["pc"], "at": again[n["kind"]]} if n["kind"] in again else n for n in had] + news
+        gone = {kind for n in kept for kind in ORDER[n["kind"]]} | ({"later"} if working else set())
+        return [n for n in kept if n["kind"] not in gone and n.get("day", "9") >= today and (n["by"] == OFFICIAL["pc"] or now - n.get("at", 0) < 24 * HOUR)]
 
     def _with(self, case, voices):
         """Who says it, with some more."""
@@ -393,10 +426,10 @@ class Desk:
     def _confirm(self, case, event, now):
         """The media that say the same as a notice are named in it, and what they add completes it."""
         same_state = [v for v in event["all"] if v["status"] == case["status"]]
-        voices, news = self._with(case, same_state), self._news(case, same_state)
+        voices, news = self._with(case, same_state), self._news(case, same_state, now)
         working = case["working"] or any(v["working"] for v in same_state)
         if self.alone and case["auto"] and case["expires_at"] > now and (news or working and not case["working"]):
-            notes = [n for n in case["notes"] + news if n["kind"] != "later" or not working]
+            notes = self._notes(case["notes"], same_state, working, now)
             return "complete" if news else "renew", self._complete(case, now, voices=voices, notes=notes, working=working)
         if len(voices) > max(1, len(case["voices"])):
             self.store.back(case["id"], voices)
@@ -437,7 +470,7 @@ class Desk:
             known["causes"] = case["causes"]  # the same event with other words
         vague = bool(case and case["vague"] and place and place["km_to"] == case["km_to"])
         same_state, working = case if case and case["status"] == event["status"] else {"notes": [], "working": False}, any(v["working"] for v in event["voices"])
-        notes = [*same_state["notes"], *self._news({"notes": same_state["notes"], "working": working}, event["voices"])] if event["status"] != "open" else []
+        notes = self._notes(same_state["notes"], event["voices"], working, now) if event["status"] != "open" else []
         near = case["near"] if case else next((v["near"] for v in event["voices"] if v.get("near")), "")
         form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": LASTS,
                 "text": told(event["status"], event["voices"], known["causes"], working, vague, near=near, notes=notes),
@@ -490,9 +523,9 @@ class Desk:
         if not self.bot:
             return
         try:
-            if what in ("publish", "complete"):
-                self.bot.deliver(item)
-            if what in ("publish", "complete", "backed", "ask"):
+            if what in ("publish", "complete", "renew"):
+                self.bot.deliver(item, again=what == "renew")
+            if what in ("publish", "complete", "backed", "ask", "renew"):
                 self.bot.newsroom.tell(what, item)
         except Exception:  # the notice is already on the map: the bot tries again what did not arrive
             log.exception("%s was not told", what)

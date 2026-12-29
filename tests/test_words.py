@@ -60,9 +60,10 @@ class English(unittest.TestCase):
         for status in ("closed", "one_lane", "caution", "open"):
             for cause in (None, *desk.BECAUSE):
                 cls.said.add(desk.told(status, [{**voice, "causes": [cause] if cause else []}, {**voice, "name": "N+", "causes": []}], working=True, vague=True))
-            note = [{"kind": "foot", "by": "El Orbe"}, {"kind": "falling", "by": "El Orbe"}, {"kind": "later", "by": "N+", "day": "2026-12-09"}]
-            for notes in (note, note[1:], note[::2]):
-                cls.said.add(desk.told(status, [{**voice, "official": True, "causes": ["slide"]}], vague=True, near="Rancho de Don Germán", notes=notes))
+            for some in range(1, 2 ** len(desk.ORDER)):  # every mixture of what a notice can add, said by its source or by another one
+                for by in (desk.OFFICIAL["pc"], "N+"):
+                    notes = [{"kind": kind, "by": by, "day": "2026-12-09", "weather": bool(some % 2)} for i, kind in enumerate(desk.ORDER) if some >> i & 1]
+                    cls.said.add(desk.told(status, [{**voice, "name": desk.OFFICIAL["pc"], "official": True, "causes": ["slide"]}], vague=True, near="Rancho de Don Germán", notes=notes))
             for count in (1, 2):
                 cls.said.add(notices.quoting([{**voice, "name": str(i)} for i in range(count + 1)], False))
         cls.said |= set(reports.KINDS.values())
@@ -87,7 +88,7 @@ class English(unittest.TestCase):
         self.assertEqual([], [key for key, text in self.words["EN"].items() if pieces(key) != pieces(text)])
 
     def test_what_the_server_says_is_understood(self):
-        spanish = re.compile(r"\b(?:el|la|los|las|por|según|entre|cerrado|paso|dicen?|que|citan?|viajeros?|derrumbe|obras|trabajan|sabe|está|Pasé|norte)\b", re.I)
+        spanish = re.compile(r"\b(?:el|la|los|las|por|según|entre|cerrado|paso|ya|sigue|puede|cruzar|material|primero|clima|abrir|abren|carril|dicen?|que|citan?|viajeros?|derrumbe|obras|trabajan|sabe|está|Pasé|norte)\b", re.I)
         left = {text: said for text, said in self.words["heard"].items() if spanish.search(re.sub(r"El Orbe|la Guardia", "", said))}
         self.assertEqual({}, left)
 

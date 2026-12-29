@@ -130,11 +130,13 @@ export function createPassage({ scene, nodes, store, room, forecast, state, note
 
   function words(now) {
     if (on.clouds || told || !now) return
-    const { board, lost } = state(), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = t`${onDay(day)} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + (now.most == null ? '?' : now.most > 0) + on.rain + (on.risks && now.wet) + on.risks + on.weak + lost + board.reach?.towns.length
+    const { board, lost } = state(), shut = board.events.some(e => e.state === 'closed'), day = dayWord(now.at, board.now), time = shortHour(Math.round(now.at / 600) * 600), text = t`${onDay(day)} a las ${time}`.replace('las 1 ', 'la 1 ').replace('las 1:', 'la 1:'), key = text + (now.most == null ? '?' : now.most > 0) + on.rain + (on.risks && now.wet) + on.risks + on.weak + lost + shut
     if (legend.dataset.key === key) return
     legend.dataset.key = key; legend.className = 'legend'
     const old = [ // what else has a colour on the map, only while it is there
-      board.reach && el('span', { class: 'scale' }, el('i', { class: 'far-dot' }), board.reach.towns.length === 1 ? t`Localidad que queda lejos` : t`Localidades que quedan lejos`),
+      // Two things are red: where it is closed, and who is farther because of it
+      shut && el('span', { class: 'scale' }, el('i', { class: 'shut' }), t`Tramo cerrado`),
+      shut && el('span', { class: 'scale' }, el('i', { class: 'far-dot' }), t`Quedan más lejos por el cierre`),
       on.risks && el('span', { class: 'scale' }, el('i', { class: 'slide-dot' }), t`Zona de derrumbe`, el('i', { class: 'flood-dot' }), t`Inundable`),
       on.risks && now.wet && el('span', { class: 'scale' }, el('i', { class: 'wet-dot' }), t`Con lluvia moderada o fuerte`),
       on.weak && el('span', { class: 'scale lines' }, ...[t`mil`, t`5 mil`, t`15 mil lejos`].flatMap((words, i) => [el('i', { class: 'w' + i }), words])),

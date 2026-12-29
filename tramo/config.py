@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent
+NIGHT = 6, 22  # out of these hours what can wait arrives without a sound
 CHIAPAS = timezone(timedelta(hours=-6))  # no daylight saving time since 2022
 
 
@@ -71,6 +72,17 @@ def spoken_time(timestamp):
 def spoken_date(iso):
     """'8 dic', from '2026-12-08'"""
     return spoken_time(datetime.fromisoformat(iso + "T12:00:00").replace(tzinfo=CHIAPAS).timestamp()).split(",")[0]
+
+
+def spoken_moment(timestamp, now):
+    """'hoy, 8:20 a.m.', 'ayer, 9:43 p.m.' or 'el viernes 25, 9:43 p.m.'"""
+    day = "ayer" if (local(now).date() - local(timestamp).date()).days == 1 else spoken_day(timestamp, now)
+    return f"{day}, {spoken_hour(timestamp)}"
+
+
+def at_night(timestamp):
+    """The hours in which a message that can wait arrives without a sound."""
+    return not NIGHT[0] <= local(timestamp).hour < NIGHT[1]
 
 
 def spoken_day(timestamp, now):

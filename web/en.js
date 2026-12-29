@@ -178,11 +178,12 @@ export const EN = {
   'en la última hora': 'in the last hour', ', {0} mm en 24 h': ', {0} mm in 24 h',
   'Lo miden sus estaciones en cada pueblo, no en la carretera.': 'Its stations measure it in each town, not on the road.',
   'Sus últimos comunicados': 'Its latest bulletins',
+  'Cerrada desde {0}': 'Closed since {0}',
   'Antes de esto': 'Before this', 'Un aviso anterior': 'One earlier notice', '{0} avisos anteriores': '{0} earlier notices',
   'Fuente': 'Source',
 
   // Who is left far
-  'A quién le queda lejos': 'Who is left far away',
+  'A quién le queda lejos': 'Who is left far away', 'Son los círculos rojos del mapa. El cierre no es ahí, pero les alarga el camino.': 'They are the red circles of the map. The closure is not there, but it makes their way longer.',
   'Una localidad, {0}': 'One community, {0}', '{0} localidades, {1}': '{0} communities, {1}',
   'Localidades sin otro camino': 'Communities with no other way',
   'Verlos en el mapa': 'See them on the map',
@@ -252,7 +253,7 @@ export const EN = {
   'Dónde ha pasado, y si hoy llueve ahí': 'Where it has happened, and if it rains there today',
   'Puntos delicados': 'Weak points', 'A cuánta gente deja lejos un cierre': 'How many people a closure leaves far away',
   'El mapa no pudo abrir aquí': 'The map could not open here', 'Sin conexión: el mapa no pudo abrir': 'Offline: the map could not open',
-  'Localidad que queda lejos': 'Community left far away', 'Localidades que quedan lejos': 'Communities left far away',
+  'Tramo cerrado': 'Closed stretch', 'Quedan más lejos por el cierre': 'Farther because of the closure',
   'Zona de derrumbe': 'Landslide area', 'Inundable': 'Floods', 'Con lluvia moderada o fuerte': 'With moderate or heavy rain',
   'mil': '1,000', '5 mil': '5,000', '15 mil lejos': '15,000 far',
   'Sin conexión, avisos de las {0}': 'Offline, notices from {0}',
@@ -275,10 +276,10 @@ export const EN = {
   'Atlas Nacional de Riesgos, 2018. Dice dónde se ha inundado, no si hoy hay agua.': 'Atlas Nacional de Riesgos, 2018. It says where it has flooded, not whether there is water today.',
   'Registrada en este tramo de la carretera.': 'Recorded on this stretch of the road.',
   'SCT e IMT, 2011. Dice dónde se ha caído el cerro, no si hoy hay peligro.': 'SCT and IMT, 2011. It says where the hill has fallen, not whether there is danger today.',
-  'no tiene otro camino de pavimento': 'it has no other paved way', 'no tiene otro camino en el mapa': 'it has no other way on the map',
-  'sería {0}, a {1} min': 'it would be {0}, {1} min away', 'es {0}, a {1} min': 'it is {0}, {1} min away',
-  '{0}. Su pueblo grande más cercano es {1}, a {2} min. Si se cierra ahí, {3}.': '{0}. Its nearest large town is {1}, {2} min away. If it closes there, {3}.',
-  '{0}. Su pueblo grande más cercano era {1}, a {2} min. Con el cierre, {3}.': '{0}. Its nearest large town was {1}, {2} min away. With the closure, {3}.',
+  'El cierre no es aquí, es en {0}. Por eso su camino se alarga:': 'The closure is not here, it is on {0}. That is why its way gets longer:', 'El cierre no es aquí, pero su camino se alarga:': 'The closure is not here, but its way gets longer:',
+  'Si se cierra ahí, su camino se alarga:': 'If it closes there, its way gets longer:', 'A un pueblo grande': 'To a large town', 'Su pueblo grande es {0}.': 'Its large town is {0}.',
+  'Antes le quedaba cerca {0}; ahora, {1}.': 'The nearest one was {0}; now it is {1}.', 'Hoy le queda cerca {0}; con el cierre, {1}.': 'The nearest one today is {0}; with the closure, {1}.',
+  'Pueblo grande: 10,000 habitantes o más. Es un cálculo con el mapa de INEGI, no un reporte.': 'Large town: 10,000 people or more. It is a calculation with the INEGI map, not a report.',
   'Por terracería, {0} min.': 'On dirt roads, {0} min.',
 
   // Where to
@@ -301,6 +302,10 @@ export const EN = {
 }
 
 const MONTHS = { enero: 'January', febrero: 'February', marzo: 'March', abril: 'April', mayo: 'May', junio: 'June', julio: 'July', agosto: 'August', septiembre: 'September', octubre: 'October', noviembre: 'November', diciembre: 'December' }
+/** What a notice adds: tramo/desk.py, `phrase`. */
+const known = said => said.replace('no se puede cruzar ni a pie', 'nobody can cross, not even on foot').replace('ya limpiaron un carril', 'one lane is already clear').replace('sigue cayendo material', 'rocks keep falling').replace('puede caer más material', 'more of the hill can come down')
+  .replace('primero pasarían autos y camionetas', 'cars and pickups would go first').replace(', si el clima lo permite', ', if the weather allows it').replace('todavía no abren', 'it is not open yet').replace(/(la limpieza empezaría|esperan abrir) el (\d+) de (\p{L}+)( temprano)?/gu, (_, what, day, month, early) => `${what === 'esperan abrir' ? 'they expect to open it' : 'the clearing would start'}${early ? ' early' : ''} on ${MONTHS[month]} ${day}`)
+  .replace(', pero ', ', but ').replace(/ y (?=nobody|more|the clearing|one lane|rocks|cars|they)/, ' and ')
 /** What the server says has few forms: tramo/trips.py, desk.py, notices.py, signs.py and reports.py. From the longest to the shortest. */
 export const HEARD = [
   // The name of a way
@@ -314,7 +319,8 @@ export const HEARD = [
   [/ por un derrumbe, /, ' because of a landslide, '], [/ por un hundimiento, /, ' because the ground sank, '], [/ por una inundación, /, ' because of a flood, '], [/ por un accidente, /, ' because of a crash, '],
   [/ por un árbol caído, /, ' because of a fallen tree, '], [/ por un derrame o un incendio, /, ' because of a spill or a fire, '], [/ por un bloqueo, /, ' because of a blockade, '], [/ por obras, /, ' because of roadworks, '],
   [/, cerca de (.+?)(?=, (?:según|according))/, ', near $1'],
-  [/ (?!\s)([^.]+?) agrega que ([^.]+)\./g, (_, who, said) => ` ${who} adds that ${said.replace('no se puede cruzar ni a pie', 'nobody can cross, not even on foot,').replace(/on foot,$/, 'on foot').replace('on foot,,', 'on foot,').replace('puede caer más material', 'more of the hill can come down').replace(/la limpieza empezaría el (\d+) de (\p{L}+) temprano/u, (_, day, month) => `the clearing would start early on ${MONTHS[month]} ${day}`).replace(/ y (?=nobody|more|the clearing)/, ' and ')}.`],
+  [/ (?!\s)([^.]+?) agrega que ([^.]+)\./g, (_, who, said) => ` ${who} adds that ${known(said)}.`],
+  [/ (No se puede cruzar ni a pie|Ya limpiaron un carril|Sigue cayendo material|Puede caer más material|Primero pasarían autos y camionetas|La limpieza empezaría el|Esperan abrir el)([^.]*)\./g, (_, start, rest) => { const said = known(start[0].toLowerCase() + start.slice(1) + rest); return ` ${said[0].toUpperCase()}${said.slice(1)}.` }],
   [/, según (.+?) y (.+?)(?=, que|\.)/, ', according to $1 and $2'], [/, según (?!TomTom)/, ', according to '],
   [/^(\d+) medios\b/, '$1 news outlets'], [/ que citan? a la policía estatal/, ' quoting the state police'], [/ que citan? a la /, ' quoting the '], [/ que citan? a /, ' quoting '],
   [/ Ya trabajan en el lugar\./, ' Crews are already at work there.'], [/ El lugar exacto lo da (.+?)\./, ' The exact place comes from $1.'], [/ Todavía no se sabe el punto exacto\./, ' The exact spot is not known yet.'],

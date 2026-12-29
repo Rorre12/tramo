@@ -4,8 +4,8 @@ import threading
 from datetime import timedelta
 
 from tramo import civil, leaving, reports, signs, telegram
-from tramo.config import Clock, address, local, spoken_date, spoken_day, spoken_hour
-from tramo.notices import REPLAY_LABEL, STATE_TEXT, board, correction, message, on_screen, spoken_way, spot
+from tramo.config import Clock, address, at_night, local, spoken_date, spoken_day, spoken_hour
+from tramo.notices import HUSH, REPLAY_LABEL, STATE_TEXT, began_at, board, correction, message, on_screen, silence, since, spoken_way, spot
 from tramo.trips import both, fold
 
 log = logging.getLogger("tramo.bot")
@@ -346,12 +346,52 @@ class Bot:
 
     # Notices
 
-    def deliver(self, notice):
-        """Send a notice to whoever follows its trips or is about to travel, or is already on the way."""
+    def deliver(self, notice, again=False):
+        """Send a notice to whoever follows its trips or is about to travel, or is already on the way. `again`: it says the
+        same as before, and it only goes to who has heard nothing of it for hours. A long silence looks like an open road."""
         now, crossing = self.clock.now(), self._crossing(notice)
         events = board(self.store, self.trips, now)["events"]
-        for chat in dict.fromkeys(self.store.subscribers(crossing) + self.store.travellers(crossing, now)):
-            self._send_notice(notice, chat, crossing, events)
+        for chat in self._followers(crossing, now):
+            heard = max((n["confirmed_at"] for n in self.store.before(notice) if chat in self.store.reached(n["id"])), default=0) if again else 0
+            if now - heard >= HUSH:
+                self._send_notice(notice, chat, crossing, events, again=again)
+
+    def _followers(self, crossing, now):
+        return list(dict.fromkeys(self.store.subscribers(crossing) + self.store.travellers(crossing, now)))
+
+    def hear(self, notice):
+        """Who follows the way of a notice."""
+        return self._followers(self._crossing(notice), self.clock.now())
+
+    def tell_silence(self):
+        """The time of a notice ended and nobody said how the road is now. Once, to who had received it and to the editors."""
+        now = self.clock.now()
+        for history, _ in on_screen(self.store, self.trips, now):
+            notice = history[0]
+            if notice["status"] == "open" or not 0 <= now - notice["expires_at"] < HUSH:
+                continue
+            crossing, began = self._crossing(notice), since(began_at(history), now)
+            key, told = f"silence:{notice['id']}", {chat for n in history for chat in self.store.reached(n["id"])}
+            for chat in dict.fromkeys([c for c in self._followers(crossing, now) if c in told] + [editor["chat"] for editor in self.store.editors()]):
+                if self._tries.get((key, chat), 0) >= TRIES or not self.store.claim_told(key, chat):
+                    continue
+                self._try_to_say(key, chat, silence(notice, self.trips, self._mine(chat, crossing), now, self.replay, began), at_night(now))
+
+    def _mine(self, chat, crossing):
+        followed = self.store.trips_of(chat) | {d["trip"] for d in self.store.departures_of(chat, self.clock.now())}
+        return [t for t in crossing if t in followed]
+
+    def _try_to_say(self, key, chat, text, quiet=False):
+        """What was claimed with `claim_told`. If the network fails, it is tried again in a moment."""
+        try:
+            self._say(chat, text, quiet=quiet)
+        except telegram.TelegramError as error:
+            if error.code == 403:
+                self.store.forget(chat)
+                return
+            self._tries[key, chat] = self._tries.get((key, chat), 0) + 1
+            self.store.untold(key, chat)
+            log.warning("%s not delivered: %s", key.split(":")[0], error)
 
     def _crossing(self, notice):
         """The trips that a notice affects: the ones from Tuxtla and any other that somebody follows."""
@@ -365,15 +405,7 @@ class Bot:
                 if self._tries.get((key, chat), 0) >= TRIES or not self.store.claim_told(key, chat):
                     continue
                 names = [self.name(t) for t in about if chat in followers[t]]
-                try:
-                    self._say(chat, bulletin_text(bulletin, names))
-                except telegram.TelegramError as error:
-                    if error.code == 403:
-                        self.store.forget(chat)
-                        continue
-                    self._tries[key, chat] = self._tries.get((key, chat), 0) + 1
-                    self.store.untold(key, chat)
-                    log.warning("bulletin not delivered: %s", error)
+                self._try_to_say(key, chat, bulletin_text(bulletin, names))
 
     def deliver_again(self):
         """What a failure of the network stopped, while it is still the news."""
@@ -386,16 +418,19 @@ class Bot:
                 crossing = self._crossing(notice)
                 self._send_notice(notice, key[1], crossing, events, claimed=True)
 
-    def _send_notice(self, notice, chat, crossing, events, claimed=False):
+    def _send_notice(self, notice, chat, crossing, events, claimed=False, again=False):
         """Once per person."""
         if not claimed and not self.store.claim_delivery(notice["id"], chat):
             return
-        followed = self.store.trips_of(chat) | {d["trip"] for d in self.store.departures_of(chat, self.clock.now())}
+        now, before = self.clock.now(), self.store.before(notice)
         try:
             asked = signs.buttons(notice)  # who goes by knows it before anybody publishes it
-            more = notice["adds"] and any(chat in self.store.reached(n["id"]) for n in self.store.before(notice))
-            self._say(chat, message(notice, self.trips, [t for t in crossing if t in followed], self.replay, events, more) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
-                      rows(asked, 3) if asked else None, quiet=more)
+            last = next((n for n in reversed(before) if chat in self.store.reached(n["id"])), None)
+            same = bool(last and last["status"] == notice["status"])
+            again = same and (again or last["text"] == notice["text"])
+            more = same and not again
+            self._say(chat, message(notice, self.trips, self._mine(chat, crossing), self.replay, events, more, again, since(began_at([notice, *reversed(before)]), now)) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
+                      rows(asked, 3) if asked else None, quiet=more and notice["adds"] or again and at_night(now))
             self.store.delivery_result(notice["id"], chat, "sent")
         except telegram.TelegramError as error:
             if error.code == 403:  # they blocked the bot: that is also leaving
@@ -430,7 +465,7 @@ class Bot:
     def watch(self):
         """What goes out at its hour, and what did not arrive the first time."""
         while not self._stop.wait(EVERY):
-            for job in (self.write_before_leaving, self.deliver_again, self.tell_bulletins):
+            for job in (self.write_before_leaving, self.deliver_again, self.tell_bulletins, self.tell_silence):
                 try:
                     job()
                 except Exception:  # one odd departure must not stop the rest

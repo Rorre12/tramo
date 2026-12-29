@@ -7,8 +7,8 @@ import re
 import secrets
 
 from tramo import telegram
-from tramo.config import local, spoken_time
-from tramo.notices import HOUR, SOURCES, STATUSES, Rejected, spot
+from tramo.config import at_night, spoken_time
+from tramo.notices import DAY, HOUR, HUSH, SOURCES, STATUSES, Rejected, spot
 from tramo.posts import LINK, read_post, read_posts
 from tramo.trips import UnknownPlace
 
@@ -16,7 +16,6 @@ INVITE_LASTS = 15 * 60
 WRITING_LASTS = 60 * 60   # a post that is left half way is forgotten
 LONG = 60                 # characters: nobody writes a destination this long
 AGO = (0, 1, 2, 4, 8)     # hours since it was published, as buttons
-NIGHT = 6, 22             # out of these hours the questions arrive without a sound
 COMMANDS = [("pendientes", "Avisos por revisar")]
 WELCOME = ("Listo, este chat ya puede publicar avisos.\n\nReenvíame o pega aquí una publicación de Protección Civil y te enseño cómo "
            "saldría. Si compartes solo el enlace, luego pégame el texto.\n\nTambién te escribiré cuando publique algo solo o cuando tenga una duda. "
@@ -275,6 +274,7 @@ class Newsroom:
 
     def tell(self, what, item):
         """What Tramo did by itself, or what it asks, to every editor."""
+        now, heard = self.now(), self.store.kept("editors heard")[1] or {}
         if what == "publish":
             links = "\n".join(dict.fromkeys(v["url"] for v in item["voices"]) or [item["url"]])
             text, keyboard = (f"{self._summary('Lo publiqué solo', item)}\n\n{f"Lo comprobé con {len(item['voices'])} fuentes distintas" if len(item['voices']) > 1 else 'Lo dice la autoridad y falta el punto exacto: lo sigo buscando' if item['vague'] else 'Lo dice la autoridad, con el lugar exacto'}:\n{links}",
@@ -284,10 +284,18 @@ class Newsroom:
             title = "Ya tengo más información" if what == "complete" else f"{item['voices'][-1]['name']} dice lo mismo"
             text, keyboard = (f"{self._summary(title, item)}\n\n{'Sigo buscando el punto exacto. ' if item['vague'] else ''}Lo que leí:\n{links}",
                               keys([("Retirar por error", f"wd:ask:{item['id']}")]))
+        elif what == "renew":
+            if now - heard.get(str(item["event"]), 0) < HUSH:
+                return
+            text, keyboard = f"{self._summary('Sigue igual', item)}\n\nLo que leí:\n{item['url']}", keys([("Retirar por error", f"wd:ask:{item['id']}")])
         else:
             text, keyboard = self.question(item)
-        quiet = what == "backed" or what != "publish" and not NIGHT[0] <= local(self.now()).hour < NIGHT[1]
+        if what in ("publish", "complete", "renew"):
+            self.store.keep("editors heard", now, {event: at for event, at in {**heard, str(item["event"]): now}.items() if now - at < 4 * DAY})
+        quiet = what == "backed" or what != "publish" and at_night(now)
         for editor in self.store.editors():
+            if what == "renew" and editor["chat"] in self.bot.hear(item):
+                continue  # who follows the trip hears it as a traveller
             try:
                 self.bot._say(editor["chat"], text, keyboard, quiet=quiet)
             except telegram.TelegramError as error:

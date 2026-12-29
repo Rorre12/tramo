@@ -30,7 +30,10 @@ OPEN = re.compile(
     rf"\blibre (?:la|el) {WAY}\b|\b{WAY} ?liberad[oa]\b|\breapertur(?:a|o|aron) (?:la|el)\b|\b{WAY}\b[^.;]{{0,40}}\b(?:totalmente|completamente) (?:despejad|liberad|abiert)[oa]|"
     rf"\brestablecimiento de (?:la )?circulacion|\brestablec(?:e|en|io|ieron|iendo)(?:se)?\b[^.;]{{0,30}}\b{WAY}\b|"
     rf"\b(?:se|fue|quedo|queda|ha sido)\b(?: \w+)?,? (?:reanud|normaliz|liber|restablec)(?:a|o|ada|ado|ida|ido|e|io)\b[^.;]{{0,40}}\b{WAY}\b|"
-    rf"\b{WAY}\b[^.;]{{0,90}}\b(?:fue|quedo|queda|ha sido) (?:liberad|restablecid|reabiert|abiert|reanudad|normalizad)[oa]")
+    rf"\b{WAY}\b[^.;]{{0,90}}\b(?:fue|quedo|queda|ha sido) (?:liberad|restablecid|reabiert|abiert|reanudad|normalizad)[oa]|"
+    rf"\b(?:abr|reanud)(?:e|en|io|ieron|a|an|o|aron) (?:\w+mente |ya |de nuevo )?(?:la|el|ambos|los dos|todos los) (?:{WAY[3:-1]}|carriles|sentidos)\b|\bvuelven? a abrir|\bvolvi(?:o|eron) a abrir|"
+    r"\b(?:conclu(?:ye|yen|yo|yeron)|termin(?:a|an|o|aron)|finaliz(?:a|an|o|aron)) (?:el |los |un |este )?(?:bloqueos?|cierres?)\b|"
+    rf"\b(?:queda|quedo|esta|fue) (?:\w+ )?abiert[oa] (?:el|la) {WAY}\b|\bya (?:se )?pueden? (?:circular|pasar|transitar|cruzar)\b")
 # The end of the story: "logrando retirar el árbol y liberar la vía". What the same sentence says before is of the past
 FREE = r"(?:liber|restablec|reabr|despej|rehabilit|habilit|reanud|normaliz)"
 RELEASED = re.compile(
@@ -46,7 +49,9 @@ CLOSED = re.compile(
     rf"\b{WAY}\b[^.;]{{0,60}}\b(?:suspendid|interrumpid|bloquead|obstruid|impedid)[oa]s?\b|"
     rf"\b(?:suspend|interrump|bloque|obstru|impid|imposibilit)(?:e|en|io|ieron|ido|ida|a|an|o|aron|ada|ado|eo|eos|ye|yo|yen|yeron|ia|ian|iendo|ando)\b[^.;]{{0,60}}\b{WAY}\b|"
     rf"\b(?:{WAY}|acceso vehicular)\b[^.;]{{0,60}}\brestringid[oa]\b(?! (?:a|para) \w+ (?:pesad|de carga))|\brestringid[oa] (?:el|la) {WAY}\b|"
-    rf"\bbloqueos? (?:carreter|en |sobre )|\bsuspension (?:\w+ )?(?:de |del )(?:la )?{WAY}\b")
+    rf"\bbloqueos? (?:carreter|en |sobre )|\bsuspension (?:\w+ )?(?:de |del )(?:la )?{WAY}\b|"
+    r"\bno (?:se )?(?:pueden?|permiten?|es posible|logran?) (?:el )?(?:cruzar|pasar|paso|circular|transitar|transito)\b(?! por alto)|\bimposible (?:el )?(?:cruzar|pasar|paso|circular|transitar|transito)\b|"
+    r"\bvolvi(?:o|eron) a (?:cerrar|bloquear|interrumpir)|\bcubr(?:e|en|io|ieron) (?:\w+ )?(?:ambos|los dos|todos los) (?:carriles|sentidos)\b")
 STATUS = ("one_lane", ONE_LANE), ("open", OPEN), ("closed", CLOSED)
 # What was in the way and is not any more: "retiró la tierra que obstruía medio carril"
 WAS = r"[^.;]{0,120}\bque (?:\w+ )?(?:obstru|bloque|imped|interrump|invad|cerra|cubr|afecta|mant)\w*(?:ia|ian|aba|aban|yo|yeron|o|aron)\b(?: (?:parcial|total)mente| por completo| de manera parcial)?"
@@ -59,13 +64,19 @@ WORKING = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabaj
                      r"limpieza|liberar|liberacion|despejar|restablecer|rehabilitar|rehabilitacion|reparacion|acondicionamiento|trasiego)\b|\bmaquinaria\b[^.;]{0,50}\b(?:traslad|trabaj|permanec|labor)")
 NOW = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|retiran?|atienden?|permanecen?|se encuentran?|se reporta|se registran?)\b")
 # What whoever goes there has to know, besides that it is closed: nobody crosses on foot either, more of the hill can
-# come down, and the cleaning has not started
+# come down or still does, the cleaning has not started or already has one lane ready, who will go by first and when
 NOTES = {
-    "foot": re.compile(r"\bprohib\w*[^.;]{0,90}\ba pie\b|\bno (?:se )?(?:puede[n]?|permite[n]?|hay paso|intent\w+|cru\w+|pas\w+)\b[^.;]{0,50}\b(?:ni(?: siquiera)?|incluso|tampoco) a pie\b"),
+    "foot": re.compile(r"\bprohib\w*[^.;]{0,90}\ba pie\b|\bno (?:se )?(?:puede[n]?|permite[n]?|hay paso|intent\w+|cru\w+|pas\w+)\b[^.;]{0,50}\b(?:ni(?: siquiera)?|incluso|tampoco) a pie\b|"
+                       r"\b(?:paso|acceso|transito) (?:vehicular y )?peatonal\b[^.;]{0,30}\bcerrad[oa]\b|\bcerr\w+ el (?:paso|acceso) (?:vehicular y )?peatonal\b|\bimpid\w+ el paso [^.;]{0,40}\ba pie\b"),
+    "rocks": re.compile(r"\b(?:desprendimientos?|caida|deslizamientos?) (?:continu|constante)\w*|\b(?:siguen?|continuan?|aun|todavia) (?:cayendo|(?:el|la|los|con el) (?:desprendimientos?|caida) de)\b"),
+    "lane": re.compile(r"\b(?:habilit|limpi|despej|liber)(?:o|aron|ar|ado)\b (?:\w+ ){0,3}?(?:un|medio) carril\b"),
+    "light": re.compile(r"\b(?:apertura|abrir\w*|reapertura|paso|circulacion)\b[^.;]{0,40}\b(?:vehiculos?|unidades|autos) (?:compact|liger|pequen|livian|particular)\w*[^.;]{0,90}\b(?:depender\w*|en cuanto|cuando|una vez)\b"),
+    "opens": re.compile(r"\b(?:(?:se )?(?:preve[n]?|espera[n]?|estima[n]?)|programad[oa]|reabrir(?:a|an)|se abrira|abriran|quedara abiert[oa]|sera (?:reabiert|abiert)[oa]|se restablecera)\b[^.;]{0,90}"),
     "falling": re.compile(r"\b(?:tem(?:e|en|er|or|ia|ian)|riesgos?|peligro|posib\w+|podri?an?|puede[n]?|pudier\w+|amenaz\w+|persist\w+|siguen?|continuan?|aun|todavia)\b[^.;]{0,60}"
-                          r"\b(?:nuevos?|nuevas|otr[oa]s?|mas)\b[^.;]{0,25}\b(?:derrumb|desprend|desliz|desgaj|deslav|caidas? de|rocas|piedras)|\b(?:siguen?|continuan?|aun|todavia) (?:cayendo|la caida de) "),
+                          r"\b(?:nuevos?|nuevas|otr[oa]s?|mas)\b[^.;]{0,25}\b(?:derrumb|desprend|desliz|desgaj|deslav|caidas? de|rocas|piedras)"),
     "later": re.compile(r"\b(?:programad[oa]s?|(?:inici|comenz|empez|realiz|reanud|retom|continu)ar(?:a|an|ia|ian))\b[^.;]{0,60}\b(?:primeras? horas?|al? amanecer|manana temprano|dia siguiente)\b(?: (?:de |del )?(?:hoy|manana|dia siguiente))?"),
 }
+OPENING = re.compile(rf"\b(?:reabr|reapertura|abrir|abiert|apertura|restablec|liber|reanud)\w*")
 ONLY = re.compile(r"\b(?:solo|solamente|unicamente|salvo|excepto)\b")
 NOT_FEARED = re.compile(r"\b(?:sin|descart\w+|no (?:hay|existe[n]?|se (?:observa|reporta|registra)n?)|evitar|prevenir)\W+(?:\w+\W+){0,4}$")
 CAUSES = {
@@ -89,7 +100,7 @@ RURAL = re.compile(r"\bterraceria\b|\b(?:tramo|camino|carretera) municipal\b|\bc
 CLEANED = re.compile(rf"\b(?:retiro|retir(?:aron|ada|ado)|remocion|limpieza|desazolve|desasolve|desrame|poda|derribo)\b[^.;]{{0,70}}(?:{HAZARD.pattern})")
 
 # What has not happened, may happen or happened long ago
-MAYBE = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|en caso de|posibles?|probab\w+|riesgos? de|eventual\w*|programad[oa]s?|preve[n]?|prevista?s?|anunci\w+|"
+MAYBE = re.compile(r"\b(?:podri?an?|(?<!\bya )(?<!\bya se )puede[n]?|pudiera\w*|en caso de|posibles?|probab\w+|riesgos? de|eventual\w*|programad[oa]s?|preve[n]?|prevista?s?|anunci\w+|"
                    r"convoc\w+|amena[zc]\w+|habra|simulacros?|cero|reducci\w+ (?:de|en)|si hay|cuando)\W+(?:[\w+]+\W+){0,6}$")
 TIGHT = re.compile(r"\b(?:evitar|respetar|atender|sin(?! embargo)|ni|exige\w*|exigir|amenazan?)\W+(?:\w+\W+){0,2}$")
 NOT_YET = re.compile(r"\b(?:mientras|hasta|cuando|para|a fin de|aun no|todavia no|no|sin que|una vez|esperan?|buscan?|podr\w+|permit\w+)\W+(?:\w+\W+){0,4}$")
@@ -97,10 +108,34 @@ DENIED = re.compile(r"\bno (?:se |ha |han |esta |estan )?$")  # "el vehículo no
 NOT_THIS = re.compile(r"\b(?:les|le|nos)\W+(?:\w+\W+){0,3}$|\bal\W+$")  # "les bloqueó el paso", "al cierre de junio"
 AVOIDED = re.compile(r"\b(?:para que|a fin de que|para no|sin que)\b[^.;]{0,60}$")  # "para que no se queden incomunicadas"
 DREADED = re.compile(r"\b(?:evit\w+|preven(?!tiv)\w+|riesgos?|posibles?|futur[oa]s?|nuevos)\W+(?:\w+\W+){0,4}$")
-LATER = re.compile(r"\W*(?:[\w+]+\W+){0,12}?a partir de (?:las|este|el|manana)")
+LATER = re.compile(r"\W*(?:[\w+]+\W+){0,12}?a partir de(?:l| las| este| el| manana)\b")
+# When it is how a sentence says: before, now or later. The news tell in past tense what is still so, "un derrumbe cerró
+# la carretera"; what lasted and is told as finished is not, "estuvo cerrada tres días". What is announced is not yet.
+UNITS = r"(?:horas?|dias?|noches?|semanas?)"
+UNDONE = re.compile(r"\b(?:evit(?:an|aron|o)|intentos? de|intent(?:an|aron|o)|retirar|desalojar|levantar|liberar|disuadir|impedir)\W+(?:(?:el|la|los|un|de|del|este|posibles?)\W+){0,2}$")
+# What a text closes and is not a road: its edition, the bars, a bend. And what it only asks
+ELSEWHERE = re.compile(r"\bcierres? de (?:la |las |los |su )?(?:edicion|bares?|urnas|casillas|campanas?|ano|mes|jornada|negocios?|comercios?|escuelas?|cantinas?|centros? \w+|locales|empresas?|ventanillas?)\b|"
+                       r"\bcurvas? (?:\w+ )?cerradas?\b|\b(?:terminales|negocios|comercios|escuelas|locales|oficinas|puertas|tiendas) (?:\w+ )?cerrad[oa]s\b|¿[^?]*(?:\?|$)")
+SHUT = re.compile(r"\bcierre (?:preventivo|total|vial)\b")  # of a road, although the sentence does not say it
+GOING_ON = re.compile(r"\b(?:mantenian?|persistian?|estaban?|permanecian?)(?: [\w+]+){0,3} $")
+AT_LAST = re.compile(r"\b(?:hasta|al cierre|aun|todavia|al momento)\b")
+LASTED = re.compile(rf"\b(?:estuv(?:o|ieron)|permaneci(?:o|eron)|mantuv(?:o|ieron)|habian?|(?:tras|luego de|despues de) (?:haber )?(?:estar|permanecer|quedar))(?: [\w+]+){{0,4}} $|"
+                    rf"\b(?:tras|luego de|despues de|al cabo de)(?: [\w+]+){{1,4}} {UNITS}(?: [\w+]+){{0,2}} $")
+FINISHED = re.compile(r"^[^.;,]{0,90}?\b(?:duro|concluyo|termino|finalizo|se (?:prolongo|extendio))\b")
+HOW_LONG = re.compile(rf"^[^.;]{{0,60}}?\b(?:(?:durante|por)(?: [\w+]+){{0,4}}? {UNITS}|durante (?:toda )?(?:la|el) (?:noche|madrugada|manana|tarde|dia|fin de semana))\b")
+AT_ONCE = re.compile(r"\b(?:qued(?:o|aron)|fue(?:ron)?|cerr(?:o|aron)|bloque(?:o|aron)|interrumpi(?:o|eron)|suspendi(?:o|eron)|impidi(?:o|eron)|obstruy(?:o|eron)|realiz(?:o|aron)|instal(?:o|aron)|hicieron|hizo)\b")
+RECALLED = re.compile(r"\b(?:en (?:aquella|esa) (?:ocasion|fecha)|en (?:aquel|ese) (?:entonces|dia)|recuerdan?|record(?:o|aron|ar|emos))\b")
+WILL = re.compile(r"\b(?:sera|seran|estara|estaran|quedara|quedaran|haran?|tendran?)(?: [\w+]+){0,3} $")
+TOMORROW = re.compile(r"(?<!\bla )(?<!\besta )(?<!\buna )(?<!\bcada )\bmanana\b|\bproxim[oa]s? (?:\w+ )?(?:dias?|semanas?|fin de semana|lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b|\bdia siguiente\b")
+UNTIL = re.compile(r"\bhasta (?:nuevo aviso|que|nueva orden)\b|\bmientras\b|\bindefinid")
+AT_AN_HOUR = re.compile(r"\bde (?:las )?\d{1,2}(?::\d\d)?(?: horas)? a (?:las )?\d{1,2}(?::\d\d)?\b")
+GOES_ON = r"(?:mantienen?|mantendran?|continuan?|continuaran?|siguen?|seguiran?|persisten?|permanecen?|permaneceran?|prevalecen?)"
+KEPT = re.compile(rf"\b{GOES_ON}(?: [\w+]+){{0,4}}? (?:cierre|cerrad[oa]s?|suspendid[oa]s?|interrumpid[oa]s?|bloquead[oa]s?|incomunicad[oa]s?|obstruid[oa]s?|sin (?:paso|acceso))\b(?!(?: (?:de|en|a|el|un|uno|medio|solo))* carril| (?:vial )?parcial| de manera parcial)")
+PRESENT = re.compile(rf"\b(?:{GOES_ON[3:-1]}|aun|todavia|hay|se encuentran?|cierran?|bloquean?|llevan?|cumplen?|hoy|ahora|actualmente|al momento|hasta nuevo aviso|nuevamente|volvi(?:o|eron)|"
+                     r"estan? (?:\w+ )?(?:cerrad|bloquead|interrumpid|suspendid|incomunicad|obstruid|sin (?:paso|acceso))\w*|(?:nuev[oa]s?|otr[oa]s?) (?:cierres?|bloqueos?|derrumbes?|desl\w+|hundimientos?))\b")
 FEARED = re.compile(r"\b(?:podri?an?|puede[n]?|pudiera\w*|podran?|en caso de|posibles?|probab\w+|riesgo|se recomienda|recomendaci\w+|pronostic\w+|preve[n]?|prevenir|evitar|vigila\w*|susceptib\w+|simulacro\w*)\b")
-LONG_AGO = re.compile(r"\bhace (?:\w+ ){1,3}(?:anos?|meses|semanas)|durante (?:los|las) ultim|en los ultimos|cada (?:ano|temporada)|en temporada de|aniversario|desde hace|en su momento|tras varias|durante ese mismo|\bhan? (?:sido )?(?:registrad|enfrentad)o")
-STILL = re.compile(r"\b(?:continu\w+|permanec\w+|sigue[n]?|mantien\w+|aun|todavia)\b")
+LONG_AGO = re.compile(r"\bhace (?:\w+ ){1,3}(?:anos?|mes(?:es)?|semanas?)\b|\b(?:ano|mes|semana|temporada) pasad[oa]\b|\bpasad[oa] (?:ano|mes|semana|temporada)\b|durante (?:los|las) ultim|en los ultimos|cada (?:ano|temporada)|en temporada de|aniversario|desde hace|en su momento|tras varias|durante ese mismo|\bhan? (?:sido )?(?:registrad|enfrentad)o")
+STILL = re.compile(rf"\b(?:{GOES_ON[3:-1]}|aun|todavia)\b")
 OTHERS = re.compile(r"^\W*(?:tambien|ademas|asimismo|en tanto|por otra parte|otr[oa]|mientras tanto|de igual (?:forma|manera))\b|\botr[oa] (?:hundimiento|derrumbe|desl\w+|cierre|bloqueo|socavon|tramo|punto)")
 
 WHO = {
@@ -116,6 +151,13 @@ DAY = re.compile(rf"\b(\d{{1,2}})(?:o|º)? de ({'|'.join(MONTHS)})(?: (?:de|del)
 YEAR = re.compile(r"\b(?:de|en|del|desde) ((?:19|20)\d\d)\b")
 WEEKDAY = re.compile(r"\b(?:el|este|pasado) (?:pasado )?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)\b")
 WEEKDAYS = "lunes martes miercoles jueves viernes sabado domingo".split()
+NUMBERS = {word: n for n, word in enumerate("cero un dos tres cuatro cinco seis siete ocho nueve diez".split())} | {"una": 1}
+DAYS_AGO = re.compile(rf"\bhace (\d{{1,2}}|{'|'.join(NUMBERS)}) dias?\b")
+IN_MONTH = re.compile(rf"\b(?:en|(?:mes|principios|inicios|mediados|finales|fines) de) ({'|'.join(MONTHS)})\b")
+# Many towns have the name of a day: "la comunidad 20 de Noviembre", "Tres de Marzo", "Flor de Mayo"
+NAMED_AS_A_DAY = re.compile(rf"\b(?:ejido|colonia|comunidad|barrio|rancheria|poblado|localidad|calle|avenida|crucero|puente|rancho|fraccionamiento|unidad)(?: (?:de|del|la|el))* \d{{1,2}} de (?:{'|'.join(MONTHS)})\b")
+# "Cerrada desde el viernes" is of now, and Friday is only when it began
+SINCE = re.compile(rf"\b(?:desde|a partir de)(?: el| la| este| esta| hace)?(?: pasad[oa])? (?:{'|'.join(WEEKDAYS)}|\d{{1,2}} de (?:{'|'.join(MONTHS)})(?: (?:de|del) \d{{4}})?|ayer|anoche|antier|anteayer|(?:\w+ ){{1,3}}(?:horas?|dias?|semanas?|mes(?:es)?))(?: pasad[oa])?\b")
 
 # Names. Here the text keeps its capitals: "Reforma" is a town and "reforma" is not.
 WORD = r"(?:20 de [Nn]oviembre|[A-Z][\w'’]+)"
@@ -145,6 +187,7 @@ HEADING = 6        # words: a line this short above the place is about it
 FIRST = 3          # sentences, with the headline: after them a short line is not a heading
 QUIET = 2          # sentences without a place after which a state is not of the last one, and if the text only has one place
 QUIET_ALONE = 5
+VERSION = 2        # of what this file understands: with a new one, what was read of the last days is read again
 STALE = 3          # days: what a text says of an older day is a memory
 LOCAL_KM = 70      # every small road starts at 0, and the map does not have the posts of all: up to here a kilometre alone does not tell which one
 AROUND_M = 45000   # between a kilometre and the town that is named with it
@@ -165,9 +208,13 @@ def capitals(text):
     return text
 
 
+GLUED = re.compile(r"(?<=[a-záéíóúñ\d)])\.(?=[A-ZÁÉÍÓÚÑ][a-záéíóúñ])")  # some feeds join their paragraphs: "a pie.Al lugar acudieron"
+
+
 def sentences(text):
     """The sentences of a text. The first one of each line of a list of places starts with NEXT."""
     text = re.sub(r"#(?=\w)", "", LINK.sub(" ", text)).replace("\xa0", " ").replace("\u200b", "")
+    text = GLUED.sub(". ", text)
     marks = Counter(at[1] for at in ITEM.finditer(text))
     text = ITEM.sub(lambda at: "\n" + NEXT if marks[at[1]] > 1 else at[0], text)
     return [s for s in (" ".join(part.split()) for part in SENTENCE.split(text)) if len(s) > 3]
@@ -542,25 +589,57 @@ def apart(a, b, trips):
     return min((metres_between(p, q) for p in samples(a, trips) for q in samples(b, trips)), default=math.inf)
 
 
+def _lasted(text, at):
+    """Whether a closure that a sentence tells is already of the past: it lasted, and nobody says that it goes on."""
+    last = at.end() - len(at[0].split()[-1])  # "la carretera estuvo bloqueada" is one match, with the verb inside
+    if LASTED.search(text[:at.start()]) or LASTED.search(text[:last]) or RECALLED.search(text):
+        return True
+    if (GOING_ON.search(text[:at.start()]) or GOING_ON.search(text[:last])) and not AT_LAST.search(text):
+        return True
+    if re.search(r"\b(?:cierres?|bloqueos?|cortes?)\b", at[0]) and FINISHED.search(text[at.end():]):
+        return True
+    return bool(AT_ONCE.search(text[max(0, at.start() - 25):at.end()]) and HOW_LONG.search(text[at.end():]))
+
+
+def _not_yet(text, at):
+    """Whether it is announced: "será cerrada", "cierran mañana la carretera"."""
+    if WILL.search(text[:at.start()]) or WILL.search(text[:at.end() - len(at[0].split()[-1])]):
+        return not UNTIL.search(text) or bool(TOMORROW.search(text) or AT_AN_HOUR.search(text))
+    clause = re.split(r"[;:,]", text[:at.start()])[-1] + re.split(r"[;:,]", text[at.start():])[0]
+    return bool(TOMORROW.search(clause)) and not AT_ONCE.search(clause)
+
+
 def _status(text):
-    """(state of the road that a sentence declares, whether it says that it is still so)."""
+    """(state of the road that a sentence declares, whether it says that it is still so, whether it tells a closure
+    that is over)."""
+    text = ELSEWHERE.sub(" ", text)
+    if (kept := KEPT.search(text)) and not (re.search(r"ran?\b", kept[0].split()[0]) and (TOMORROW.search(text) or AT_AN_HOUR.search(text))):
+        return "closed", True, False  # also if one lane is already clean
     for at in RELEASED.finditer(text):
         if not NOT_YET.search(text[:at.start()]):
-            return ("one_lane" if PARTLY.match(text[at.end():]) else "open"), False
+            return ("one_lane" if PARTLY.match(text[at.end():]) else "open"), False, False
     rest = SOLVED.sub(" ", text)
     if rest != text and not STILL.search(rest) and not ONE_LANE.search(rest):
-        return "open", False
-    for status, pattern in STATUS:
+        return "open", False, False
+    over = False
+    states = STATUS if not re.search(r"\bvolvi(?:o|eron) a (?:cerrar|bloquear|interrumpir)", text) else STATUS[::-1]
+    for status, pattern in states:
         for at in pattern.finditer(text):
             before = re.split(r"[;:]", text[:at.start()])[-1]
-            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or status == "closed" and (DENIED.search(before) or AVOIDED.search(before)) or LATER.match(text[at.end():]):
+            if status == "open" and NOT_YET.search(before) or MAYBE.search(before) or TIGHT.search(before) or NOT_THIS.search(before) or status == "closed" and (DENIED.search(before) or AVOIDED.search(before) or UNDONE.search(before)) or LATER.match(text[at.end():]):
                 continue
-            return status, bool(STILL.search(text))
-    return None, False
+            if status != "open" and not re.search(r"\bvolvi", at[0]) and _lasted(text, at):
+                over = True
+            elif not _not_yet(text, at):
+                return status, bool(STILL.search(text)), False
+    return None, False, over
 
 
 def _day(text, today):
     """The day that a sentence is about, or None if it does not say it. False: another year or long ago."""
+    text = NAMED_AS_A_DAY.sub(" ", text)
+    if not LASTED.search(text + " "):
+        text = SINCE.sub(" ", text)
     if LONG_AGO.search(text) or any(int(y) != today.year for y in YEAR.findall(text)):
         return False
     for day, month, year in DAY.findall(text):
@@ -571,9 +650,15 @@ def _day(text, today):
         if not year and said > today + timedelta(days=180):  # in January, "28 de diciembre" is of last year
             said = said.replace(year=said.year - 1)
         return said
-    if re.search(r"\bayer\b", text):
+    if (month := IN_MONTH.search(text)) and MONTHS.index(month[1]) + 1 not in {today.month, (today - timedelta(days=STALE)).month, (today + timedelta(days=1)).month}:
+        return False
+    if at := DAYS_AGO.search(text):
+        return today - timedelta(days=NUMBERS.get(at[1]) or int(at[1]))
+    if re.search(r"\b(?:antier|anteayer)\b", text):
+        return today - timedelta(days=2)
+    if re.search(r"\b(?:ayer|anoche)\b", text):
         return today - timedelta(days=1)
-    if at := WEEKDAY.search(text):
+    if (at := WEEKDAY.search(text)) and "proxim" not in text[max(0, at.start() - 8):at.end()]:
         return today - timedelta(days=(today.weekday() - WEEKDAYS.index(at[1])) % 7)
     return None
 
@@ -584,22 +669,40 @@ def _facts(sentence, today, world):
     day = _day(text, today)
     if day is False or day and not -1 <= (today - day).days <= STALE:
         return None
-    status, still = _status(text)
+    status, still, over = _status(text)
+    if day and day > today and not still:
+        status = None  # announced for tomorrow
     causes = [cause for cause, words in CAUSES.items() if any(not DREADED.search(text[:at.start()]) for at in words.finditer(text))]
     if "protest" in causes and NATURAL & set(causes) and not ANGRY.search(text):
         causes.remove("protest")
     working = bool(WORKING.search(text)) and status != "open"
-    if not status and HAZARD.search(text) and not FEARED.search(text) and not HARMLESS.search(text) and (NOW.search(text) or HAZARD.search(CLEANED.sub(" ", text))):
+    if not status and not over and HAZARD.search(text) and not FEARED.search(text) and not HARMLESS.search(text) and (NOW.search(text) or HAZARD.search(CLEANED.sub(" ", text))):
         status = "caution"
     pairs, sites, towns, own, ends = _names(sentence, world)
     numbers = NUMBER.findall(text)
     toll = True if re.search(r"\bautopista|\bcuota\b", text) else False if re.search(r"\bfederal|\blibre\b", text) else None
-    return {"status": status, "still": still or bool(working and STILL.search(text)), "causes": causes, "numbers": numbers, "kms": _kms(sentence), "pairs": [list(p) for p in pairs],
+    return {"status": status, "still": still or bool(working and STILL.search(text)), "over": over, "firm": bool(status and PRESENT.search(text)), "causes": causes, "numbers": numbers, "kms": _kms(sentence), "pairs": [list(p) for p in pairs],
             "sites": sites, "towns": towns, "toll": toll, "day": day.isoformat() if day else None,
             "who": [who for who, words in WHO.items() if words.search(text)], "road_words": bool(ROADISH.search(text)),
             "another": bool(OTHERS.search(text)), "text": sentence.removeprefix(NEXT), "working": working, "own": own or bool(RURAL.search(text)), "ends": ends, "next": sentence.startswith(NEXT),
             "federal": bool(re.search(r"\bfederal\b", text)), "bypass": bool(BYPASS.search(text)),
             "office": [t for at in OFFICE.finditer(capitals(sentence)) if (t := world.named(at[1])) in world.codes]}
+
+
+def _coming(text, today):
+    """The day to come that some words name, or None."""
+    if re.search(r"\bmanana\b", re.sub(r"\b(?:la|esta|por la) manana\b", " ", text)):
+        return today + timedelta(days=1)
+    if at := DAY.search(text):
+        try:
+            day = date(int(at[3] or today.year), MONTHS.index(at[2]) + 1, int(at[1]))
+        except ValueError:
+            return None
+        day = day.replace(year=day.year + 1) if not at[3] and (today - day).days > 180 else day
+        return day if 0 < (day - today).days < 60 else None
+    if at := re.search(rf"\b(?:el|este|proximo) (?:proximo )?({'|'.join(WEEKDAYS)})\b", text):
+        return today + timedelta(days=(WEEKDAYS.index(at[1]) - today.weekday()) % 7 or 7)
+    return None
 
 
 def notes(text, at):
@@ -609,8 +712,14 @@ def notes(text, at):
         for said in words.finditer(text):
             if kind == "foot" and ONLY.search(said[0]) or kind == "falling" and NOT_FEARED.search(text[:said.start()]):
                 continue
+            if kind == "opens":  # the day that somebody gives, only if it is still to come
+                day = OPENING.search(said[0]) and _coming(said[0], local(at).date())
+                if day:
+                    found.append({"kind": kind, "day": day.isoformat()})
+                    break
+                continue
             if kind != "later":
-                found.append({"kind": kind})
+                found.append({"kind": kind, **({"weather": True} if kind == "light" and re.search(r"clima|meteorolog|lluvia|tiempo", text[said.start():].split(".")[0]) else {})})
                 break
             whole = text[max(text.rfind(".", 0, said.start()), text.rfind(";", 0, said.start())) + 1:said.end()]
             if not re.search(rf"{CLEAR}|\b(?:retirar|liberar|liberacion|maniobras|labores|trabajos|maquinaria)\b", whole):
@@ -679,6 +788,7 @@ def _join(claim, facts):
         now, new = claim["status"], facts["status"]
         if now in (None, "caution") or facts["still"] and new != "caution" or new in ("open", "one_lane") and not claim["still"]:
             claim["status"], claim["still"] = new, facts["still"]
+        claim["firm"] = claim["firm"] or facts["firm"]
     for key in ("causes", "numbers", "kms", "pairs", "sites", "towns", "who", "office", "ends"):
         claim[key] = claim[key] + [x for x in facts[key] if x not in claim[key]]
     claim["kms"].sort()
@@ -690,15 +800,31 @@ def _join(claim, facts):
     claim["text"] += " " + facts["text"]
 
 
+def _about(told, claim, claims, world):
+    """Whether a sentence that tells a closure as finished talks about a claim of the same text."""
+    towns = [{*x["towns"], *(n for pair in x["pairs"] for n in pair)} for x in (told, claim)]
+    if not told["kms"] and not towns[0]:
+        return claim is next(c for c in claims if c["status"])
+    return _same_spot(told, claim, world) or bool(towns[0] & towns[1]) and not (told["kms"] and claim["kms"])
+
+
+def how_it_was(claim, at):
+    """The moment of which a claim speaks: a text of today can tell only how the road was yesterday."""
+    day = claim.get("as_of")
+    return min(at, local(at).replace(hour=23, minute=59, second=0, microsecond=0).timestamp() - (local(at).date() - date.fromisoformat(day)).days * 86400) if day else at
+
+
 def read(title, body, at, trips):
     """The claims of a text published at `at`: [{status, causes, kms, pieces, how, who, day, text...}, ...]."""
     world, today = map_of(trips), local(at).date()
-    claims, last, quiet, heading, line = [], None, 0, None, 0
+    claims, last, quiet, heading, line, over = [], None, 0, None, 0, []
     for facts in (f for s in [title or ""] + sentences(body) for f in _halves(s, today, world)):
         line += bool(not facts or facts["text"])
         if not facts:
             last = None
             continue
+        if facts["over"]:
+            over.append(facts)
         if facts["next"]:
             last = None  # another place of a list: what it says is not of the one before
         if line <= FIRST and not claims and facts["status"] in ("closed", "one_lane", "open") and not _placed(facts) and not facts["towns"] and len(facts["text"].split()) <= HEADING:
@@ -712,7 +838,7 @@ def read(title, body, at, trips):
                 last = facts
                 claims.append(last)
             quiet = 0
-        elif last and quiet < (QUIET if len(claims) > 1 else QUIET_ALONE) and facts["status"] and facts["road_words"] and not facts["another"] and (
+        elif last and quiet < (QUIET if len(claims) > 1 else QUIET_ALONE) and facts["status"] and (facts["road_words"] or facts["still"] and SHUT.search(lower(facts["text"]))) and not facts["another"] and (
                 not facts["towns"] or set(facts["towns"]) & {*last["towns"], *(n for p in last["pairs"] for n in p)}):
             _join(last, facts)
             quiet += 1
@@ -727,19 +853,23 @@ def read(title, body, at, trips):
     found = []
     if heading and claims and (not claims[0]["status"] or heading == "open" and len(claims) == 1 and claims[0]["status"] != "one_lane"):
         claims[0].update(status=heading, working=claims[0]["working"] and heading != "open")
-    whole, several = f"{title or ''}. {body}", sum(bool(c["status"]) for c in claims) > 1
+    whole = f"{title or ''}. {body}"
+    natural = [] if ANGRY.search(lower(whole)) else [cause for cause in CAUSES if cause in NATURAL and CAUSES[cause].search(lower(whole))]
+    several = sum(bool(c["status"]) for c in claims) > 1
     for claim in claims:
         claim["notes"] = notes(claim["text"] if several else whole, at) if claim["status"] != "open" else []
         if any(note["kind"] == "later" for note in claim["notes"]):
             claim["working"] = False  # the machines are there and wait for the light
+        if natural and "protest" in claim["causes"]:  # "el bloqueo de la carretera ocurrió..." and it was a rock
+            claim["causes"] = [c for c in claim["causes"] if c != "protest"] or natural[:1]
         near = next((s for s in claim["sites"] if not any(s in ends for ends in claim["ends"])), None)  # not the end of a road
         claim["near"] = spelled(near, claim["text"]) if near else ""
         if not claim["status"] and claim["working"] and (claim["still"] or claim["causes"]):
             claim["status"] = "caution"  # it says that they work there, and not how the road is
-        if not claim["status"]:
-            continue
+        if not claim["status"] or claim["status"] in ("closed", "caution") and not claim["firm"] and any(_about(told, claim, claims, world) for told in over):
+            continue  # the text tells it as something that is over
         claim = locate(claim, world)
         if claim["how"]:
             found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working", "notes", "near")} |
-                         {"who": claim["who"] or everyone})
+                         {"who": claim["who"] or everyone, "as_of": claim["day"] if not claim["firm"] and claim["day"] and claim["day"] < today.isoformat() else None})
     return found

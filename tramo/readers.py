@@ -79,9 +79,10 @@ class Readers:
 
     def _recall(self):
         """Start with the last thing that was read, with its true time, and not from nothing."""
-        if self.store.kept("roads")[1] != self.trips.edition:  # what was read speaks of sections that may not exist any more: it is read again
+        read_with = [self.trips.edition, claims.VERSION]
+        if self.store.kept("roads")[1] != read_with:  # it speaks of sections that may not exist any more, or now it is understood better: it is read again
             self.store.drop_articles(float("inf"))
-            self.store.keep("roads", self.clock.now(), self.trips.edition)
+            self.store.keep("roads", self.clock.now(), read_with)
         for key, name in (("forecast", "hours"), ("fronts", "front"), ("rivers", "flows"),
                           ("bulletins", "bulletins"), ("stations", "stations")):
             read_at, value = self.store.kept(key)
