@@ -1,4 +1,4 @@
-import { STATE, ago, api, el, icon, when } from './common.js'
+import { stateOf, ago, api, el, icon, when } from './common.js'
 
 const $ = id => document.getElementById(id)
 const form = $('notice')
@@ -70,7 +70,7 @@ function lists() {
     : [el('p', {}, 'Nada por revisar.')])
   $('published-list').replaceChildren(...board.events.length ? board.events.map(e => {
     const sent = info.deliveries[e.id] ?? {}
-    return el('article', { class: 'card' }, el('h3', { class: `state ${e.state}` }, icon(e.state), STATE[e.state]),
+    return el('article', { class: 'card' }, el('h3', { class: `state ${e.state}` }, icon(e.state), stateOf(e)),
       el('p', {}, e.where),
       el('p', { class: 'small' }, e.trips.length ? `Afecta a: ${e.trips.map(t => names[t]).join(', ')}.` : 'No afecta el camino habitual a ningún destino.'),
       el('p', { class: 'small' }, `${e.auto ? 'Se publicó solo' : 'Lo publicó un editor'}, ${when(e.published_at, board.now)} | Telegram: ${sent.sent ?? 0} entregados${sent.failed ? `, ${sent.failed} fallidos` : ''}.`),
@@ -124,7 +124,7 @@ async function load() {
   form.source.replaceChildren(...Object.entries(info.sources).map(([id, name]) => option(id, name)))
   $('roads').replaceChildren(...info.roads.map(r => el('option', { value: r.name })))
   form.status.replaceChildren(option('', 'Elige el estado'), ...Object.entries(info.statuses).map(([id, name]) => option(id, name)))
-  form.event.replaceChildren(option('', 'No, es nuevo'), ...board.events.map(e => option(e.event, `${STATE[e.state]}: ${e.where}`)))
+  form.event.replaceChildren(option('', 'No, es nuevo'), ...board.events.map(e => option(e.event, `${stateOf(e)}: ${e.where}`)))
   if (!form.published.value) fill()
   else for (const [name, value] of Object.entries(kept)) form[name].value = value
   lists()

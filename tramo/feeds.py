@@ -9,7 +9,7 @@ from math import cos, hypot, radians
 from xml.etree.ElementTree import Element, SubElement, indent, tostring
 
 from tramo.config import local, spoken_time
-from tramo.notices import REPLAY_LABEL, STATE_TEXT, STATUSES, UNCONFIRMED_FOR, says, spot
+from tramo.notices import REPLAY_LABEL, STATE_TEXT, UNCONFIRMED_FOR, called, says, spot
 
 SENDER = "github.com/Rorre12/tramo"  # unique in the world, and the same wherever it is hosted
 SIGNED = "Tramo (proyecto independiente, no es una autoridad)"
@@ -50,7 +50,7 @@ def written(root):
 
 
 def headline(notice, trips):
-    text = f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}"
+    text = f"{called(notice)}: {trips.where(*spot(notice))}"
     return f"Aviso retirado. {text}" if notice["withdrawn"] else text
 
 
@@ -118,7 +118,7 @@ def atom(notices, trips, base, since, replay=False):
                      ("id", f"{tag}/aviso/{notice['id']}"), ("title", headline(notice, trips)),
                      ("published", moment(notice["confirmed_at"])), ("updated", moment(changed_at(notice))),
                      ("summary", told(notice)))
-        SubElement(entry, "category", term="withdrawn" if notice["withdrawn"] else notice["status"], label=STATUSES[notice["status"]])
+        SubElement(entry, "category", term="withdrawn" if notice["withdrawn"] else notice["status"], label=called(notice))
         SubElement(entry, "link", rel="alternate", type="text/html", href=notice["url"])
         SubElement(entry, "link", rel="related", type="application/cap+xml", href=f"{base}/api/notices/{notice['id']}.cap")
     return written(root)
@@ -135,7 +135,7 @@ def geojson(shown, trips, base, replay=False):
                     {"type": "LineString", "coordinates": lines[0]} if len(lines) == 1 else
                     {"type": "MultiLineString", "coordinates": lines})
         features.append({"type": "Feature", "id": event["id"], "geometry": geometry, "properties": {
-            "state": event["state"], "state_text": STATE_TEXT[event["state"]], "where": event["where"], "text": event["text"],
+            "state": event["state"], "state_text": event["status_text"] if event["state"] == event["status"] else STATE_TEXT[event["state"]], "risk": event["risk"] and event["risk"]["level"], "where": event["where"], "text": event["text"],
             "source": event["source"], "url": event["url"], "cap": f"{base}/api/notices/{event['id']}.cap",
             **{key: moment(event[key]) for key in ("published_at", "expires_at")},
             "expired": event["expired"], "trips": [trips.by_id[t]["name"] for t in event["trips"]]}})

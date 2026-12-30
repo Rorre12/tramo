@@ -35,7 +35,7 @@ DANGER = {"slide", "sink", "flood", "tree"}  # what stays on the road until some
 SHORT_M = 5000         # "from km 80 to 84" is still an exact place; "from km 10 to 50" is not
 VAGUE_M = 70000        # how long a stretch can be when Civil Protection says that it is closed and not where
 BESIDE_M, CLASH_M = 3000, 1500  # between two exact places of one case, and if they name different causes
-RELATED = [{"slide", "sink"}, {"slide", "tree"}, {"slide", "flood"}, {"sink", "flood"}, {"crash", "spill"}, {"slide", "works"}, {"sink", "works"}]
+RELATED = [{"slide", "sink"}, {"slide", "tree"}, {"slide", "flood"}, {"sink", "flood"}, {"crash", "spill"}, {"crash", "fire"}, {"fire", "spill"}, {"slide", "works"}, {"sink", "works"}]
 # Bits of evidence before the evolution: what somebody who knows the roads would say.
 START = {
     "prior": -4.0,            # two claims of the same days, without knowing anything else

@@ -6,7 +6,7 @@ import subprocess
 import unittest
 
 from tests.test_app import TRIPS
-from tramo import desk, notices, reports, signs
+from tramo import cause, desk, notices, reports, risk, signs
 from tramo.config import ROOT
 
 WEB = ROOT / "web"
@@ -58,14 +58,18 @@ class English(unittest.TestCase):
         cls.said |= {TRIPS.where("federal-195-villahermosa-escopetazo", 86.4), TRIPS.where("federal-195-villahermosa-escopetazo", 80, 86.4)}
         voice = {"name": "El Orbe", "who": ["pc"], "official": False, "url": "https://x"}
         for status in ("closed", "one_lane", "caution", "open"):
-            for cause in (None, *desk.BECAUSE):
-                cls.said.add(desk.told(status, [{**voice, "causes": [cause] if cause else []}, {**voice, "name": "N+", "causes": []}], working=True, vague=True))
+            for family in (None, *cause.FAMILIES):
+                for kinds in ([], *([kind] for kind, (of, *_) in cause.KINDS.items() if of == family)):
+                    for smoke, flow in (([], ""), (["smoke"], "stop_go"), ([], "turns"), ([], "partial")):
+                        cls.said.add(desk.told(status, [{**voice, "causes": [family] if family else []}, {**voice, "name": "N+", "causes": []}], working=True, vague=True, kinds=kinds + smoke, flow=flow))
             for some in range(1, 2 ** len(desk.ORDER)):  # every mixture of what a notice can add, said by its source or by another one
                 for by in (desk.OFFICIAL["pc"], "N+"):
                     notes = [{"kind": kind, "by": by, "day": "2026-12-09", "weather": bool(some % 2)} for i, kind in enumerate(desk.ORDER) if some >> i & 1]
                     cls.said.add(desk.told(status, [{**voice, "name": desk.OFFICIAL["pc"], "official": True, "causes": ["slide"]}], vague=True, near="Rancho de Don Germán", notes=notes))
             for count in (1, 2):
                 cls.said.add(notices.quoting([{**voice, "name": str(i)} for i in range(count + 1)], False))
+        cls.said |= {*risk.NAMES.values(), *risk.PASS.values(), *risk.FLOW.values(), "ya lo apagaron"} | {text for _, text in risk.DANGERS.values()}
+        cls.said |= {cause.label(family) for family in cause.FAMILIES} | {cause.label(family, [kind]) for kind, (family, *_) in cause.KINDS.items()}
         cls.said |= set(reports.KINDS.values())
         cls.said |= {f"{sure} {what}" for sure in ("Parece que", "Un viajero dice que") for what in (*signs.SAID.values(), "sigue cerrado", "sigue en un carril")}
         cls.said |= {"Lo dice un viajero. No es oficial.", "Lo dicen 3 viajeros. No es oficial.", "El tránsito volvió a moverse, según TomTom. No es oficial.",
@@ -88,7 +92,7 @@ class English(unittest.TestCase):
         self.assertEqual([], [key for key, text in self.words["EN"].items() if pieces(key) != pieces(text)])
 
     def test_what_the_server_says_is_understood(self):
-        spanish = re.compile(r"\b(?:el|la|los|las|por|según|entre|cerrado|paso|ya|sigue|puede|cruzar|material|primero|clima|abrir|abren|carril|dicen?|que|citan?|viajeros?|derrumbe|obras|trabajan|sabe|está|Pasé|norte)\b", re.I)
+        spanish = re.compile(r"\b(?:el|la|los|las|por|según|entre|cerrado|paso|ya|sigue|puede|cruzar|material|incendio|humo|vía|cruza|riesgo|intermitente|primero|clima|abrir|abren|carril|dicen?|que|citan?|viajeros?|derrumbe|obras|trabajan|sabe|está|Pasé|norte)\b", re.I)
         left = {text: said for text, said in self.words["heard"].items() if spanish.search(re.sub(r"El Orbe|la Guardia", "", said))}
         self.assertEqual({}, left)
 

@@ -3,7 +3,7 @@ import logging
 from collections import Counter
 from urllib.parse import urlsplit
 
-from tramo import reports, signs
+from tramo import cause, reports, risk, signs
 from tramo.config import spoken_moment, spoken_time
 from tramo.press import OUTLETS
 from tramo.reach import NAMED
@@ -13,6 +13,7 @@ log = logging.getLogger("tramo.notices")
 HOUR, DAY = 3600, 24 * 3600
 # How long an expired notice stays on screen as "nobody has confirmed it is over".
 UNCONFIRMED_FOR = 72 * HOUR
+GONE_AFTER = 6 * HOUR  # and what passes by itself, such as smoke or a crash with a way to pass
 
 HUSH = 12 * HOUR  # after this without hearing of a closure, whoever follows it is told that it goes on
 LONG = 6 * HOUR  # after this it is worth saying since when it is so
@@ -31,6 +32,8 @@ CITED = {"pc": "Protección Civil", "gn": "la Guardia Nacional", "capufe": "CAPU
 # From worst to best. "open" ends an event.
 STATUSES = {"closed": "Cierre total", "one_lane": "Paso en un carril",
             "caution": "Precaución", "open": "Reabierta"}
+# How cars go by, when the source does not say that it is in one lane
+FLOWS = {"stop_go": "Paso intermitente", "turns": "Paso alternado", "partial": "Paso parcial"}
 STATE_TEXT = {**STATUSES, "unconfirmed": "Hubo un aviso y nadie ha confirmado que terminó", "none": "Sin avisos"}
 SEVERITY = {"closed": 4, "one_lane": 3, "unconfirmed": 2, "caution": 1, "open": 0.5}
 
@@ -60,7 +63,7 @@ def check(draft, trips, now):
     if draft["published_at"] > now + 5 * 60:
         raise Rejected("La hora de la publicación está en el futuro.")
     expires_at = draft["published_at"] + draft["hours"] * HOUR
-    if draft["status"] != "open" and expires_at <= now:
+    if draft["status"] != "open" and expires_at <= now and not draft.get("adds"):
         raise Rejected("Con esa duración el aviso ya estaría caducado.")
     try:
         trips.cover(draft["section"], draft["km_from"], draft["km_to"])
@@ -68,7 +71,16 @@ def check(draft, trips, now):
         raise Rejected(str(error)) from None
     return {**{k: draft[k] for k in ("section", "km_from", "km_to", "status", "source", "published_at")},
             "text": draft["text"].strip(), "url": draft["url"].strip(), "voices": draft.get("voices") or [], "auto": bool(draft.get("auto")),
-            "expires_at": expires_at, "confirmed_at": now, **{key: draft[key] for key in ("working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since") if draft.get(key)}}
+            "expires_at": expires_at, "confirmed_at": now, **{key: draft[key] for key in ("working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since", "kinds", "flow") if draft.get(key)}}
+
+
+def title(status, flow=""):
+    """'Paso intermitente'"""
+    return FLOWS.get(flow, STATUSES[status]) if status == "one_lane" else STATUSES[status]
+
+
+def called(notice):
+    return title(notice["status"], notice.get("flow"))
 
 
 def spot(notice):
@@ -95,7 +107,7 @@ def public(notice, trips, now):
             "published_at", "expires_at", "confirmed_at")
     return {**{k: notice[k] for k in keep}, "heard_at": max([notice["published_at"], *(v.get("at", 0) for v in notice["voices"])]), "near": notice["near"], "source": says(notice), "auto": notice["auto"], "working": notice["working"], "vague": notice["vague"],
             "voices": [{"name": v["name"], "url": v["url"]} for v in notice["voices"]],
-            "source_id": notice["source"], "status_text": STATUSES[notice["status"]],
+            "source_id": notice["source"], "status_text": called(notice), "flow": notice["flow"], "passing": cause.passes(notice["status"], notice["causes"]),
             "where": trips.where(*spot(notice)), "expired": notice["expires_at"] <= now}
 
 
@@ -112,7 +124,7 @@ def on_screen(store, trips, now):
     found = []
     for history in store.events():
         latest = history[0]
-        if now >= latest["expires_at"] + (0 if latest["status"] == "open" else UNCONFIRMED_FOR):
+        if now >= latest["expires_at"] + (0 if latest["status"] == "open" else GONE_AFTER if cause.passes(latest["status"], latest["causes"]) else UNCONFIRMED_FOR):
             continue
         try:
             found.append((history, trips.cover(*spot(latest))))
@@ -152,7 +164,7 @@ def board(store, trips, now, also=()):
                 far = {**far, "towns": sorted(far["towns"], key=lambda t: not t["paved"])[:NAMED]}
         events.append({**shown, "state": "open" if over else "unconfirmed" if shown["expired"] else latest["status"],
                        "trips": trips.crossing(trips.both_sides(pieces), also), **trips.place(*spot(latest)),
-                       "reach": far, "sign": None if over else signs.of(store, latest, now),
+                       "reach": far, "sign": None if over else signs.of(store, latest, now), "risk": risk.of(store, latest, now),
                        "history": [public(n, trips, now) for n in steps(history)[1:]]})
     states = {}
     for trip in {t for e in events for t in e["trips"]}:
@@ -185,7 +197,7 @@ REPLAY_LABEL = "REPETICIÓN del 8 de diciembre de 2026. No es un aviso de hoy."
 def correction(notice, trips, replay=False):
     lines = [REPLAY_LABEL, ""] if replay else []
     return "\n".join(lines + [
-        f"Corrección: retiramos el aviso «{STATUSES[notice['status']]}: {trips.where(*spot(notice))}» "
+        f"Corrección: retiramos el aviso «{called(notice)}: {trips.where(*spot(notice))}» "
         "porque tenía un error.", "", "Esto no significa que la carretera esté abierta. "
         "Antes de salir, confirma con Protección Civil."])
 
@@ -201,7 +213,7 @@ def since(moment, now):
     return f"desde {spoken_moment(moment, now)}" if now - moment > LONG else None
 
 
-def message(notice, trips, mine, replay=False, events=(), more=False, again=False, began=None):
+def message(notice, trips, mine, replay=False, events=(), more=False, again=False, began=None, danger=None):
     """The Telegram text: status and place first, then who says so and when.
 
     `mine` are the trips this person follows, among those the notice affects. `more`: they already have this notice, and
@@ -209,9 +221,9 @@ def message(notice, trips, mine, replay=False, events=(), more=False, again=Fals
     """
     lines = [REPLAY_LABEL, ""] if replay else []
     lines += ["Ya hay más información de este aviso.", ""] if more else ["Sigue cerrada." if notice["status"] == "closed" else "Sigue igual.", ""] if again else []
-    lines += [f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
+    lines += [f"{called(notice)}: {trips.where(*spot(notice))}",
               *([f"{'Tu viaje' if len(mine) == 1 else 'Tus viajes'}: {trips.journeys(mine)}"] if mine else []), "",
-              notice["text"], *([f"{'Cerrada' if notice['status'] == 'closed' else 'Está así'} {began}"] if began and notice["status"] != "open" else []), "",
+              notice["text"], *([risk.line(danger)] if danger else []), *([f"{'Cerrada' if notice['status'] == 'closed' else 'Está así'} {began}"] if began and notice["status"] != "open" else []), "",
               f"Lo dice: {says(notice)}, {spoken_time(notice['published_at'])}",
               *(dict.fromkeys(v["url"] for v in notice["voices"]) or [notice["url"]])]
     if notice["auto"]:
@@ -231,11 +243,11 @@ def message(notice, trips, mine, replay=False, events=(), more=False, again=Fals
 def silence(notice, trips, mine, now, replay=False, began=None):
     """What is written when the time of a notice ends and nobody has said anything else: it is not known how it is now."""
     lines = [REPLAY_LABEL, ""] if replay else []
-    lines += ["Nadie ha confirmado que ya haya paso." if notice["status"] == "closed" else "Nadie ha dicho cómo sigue el camino.", "", f"{STATUSES[notice['status']]}: {trips.where(*spot(notice))}",
+    lines += ["Nadie ha confirmado que ya haya paso." if notice["status"] == "closed" else "Nadie ha dicho cómo sigue el camino.", "", f"{called(notice)}: {trips.where(*spot(notice))}",
               *([f"{'Tu viaje' if len(mine) == 1 else 'Tus viajes'}: {trips.journeys(mine)}"] if mine else []), "",
               notice["text"], *([f"{'Cerrada' if notice['status'] == 'closed' else 'Está así'} {began}"] if began else []), "",
               f"Última noticia: {says(notice)}, {spoken_moment(notice['published_at'], now)}",
-              notice["url"], "", "Puede seguir igual. Pregunta a Protección Civil antes de salir. Si alguien dice algo nuevo, te escribo."]
+              notice["url"], "", ("Puede que ya haya terminado, pero nadie lo ha dicho." if cause.passes(notice["status"], notice["causes"]) else "Puede seguir igual.") + " Pregunta a Protección Civil antes de salir. Si alguien dice algo nuevo, te escribo."]
     return "\n".join(lines)
 
 

@@ -6,9 +6,9 @@ notices that Tramo publishes by itself, with a button to withdraw them, and the 
 import re
 import secrets
 
-from tramo import telegram
+from tramo import risk, telegram
 from tramo.config import at_night, spoken_time
-from tramo.notices import DAY, HOUR, HUSH, SOURCES, STATUSES, Rejected, spot
+from tramo.notices import DAY, HOUR, HUSH, SOURCES, STATUSES, Rejected, called, spot
 from tramo.posts import LINK, read_post, read_posts
 from tramo.trips import UnknownPlace
 
@@ -220,7 +220,8 @@ class Newsroom:
         return "Publicado"
 
     def _summary(self, what, notice):
-        return f"{what}. {STATUSES[notice['status']]}: {self.trips.where(*spot(notice))}\n\n{notice['text']}"
+        danger = risk.line(risk.of(self.store, notice, self.now()))
+        return f"{what}. {called(notice)}: {self.trips.where(*spot(notice))}\n\n{notice['text']}" + (f"\n{danger}" if danger else "")
 
     def _withdraw(self, chat, screen, what, number):
         notice = self.store.notice(number)
@@ -248,7 +249,7 @@ class Newsroom:
         return text, keys([("Publicar", f"dr:ok:{draft['id']}")] if whole else [], [("Cambiar" if whole else "Completar", f"dr:see:{draft['id']}"), ("Ignorar", f"dr:no:{draft['id']}")])
 
     def _from_draft(self, draft):
-        found = {key: value for key, value in draft["suggestion"].items() if key in ("section", "km_from", "km_to", "status", "hours", "event", "voices", "text")}
+        found = {key: value for key, value in draft["suggestion"].items() if key in ("section", "km_from", "km_to", "status", "hours", "event", "voices", "text", "kinds", "flow")}
         return self._new({"text": draft["text"][:400], **found}, draft["url"], draft["published_at"], source=draft["source"], draft=draft["id"])
 
     def _answer(self, chat, screen, what, number):

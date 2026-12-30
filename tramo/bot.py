@@ -3,7 +3,7 @@ import logging
 import threading
 from datetime import timedelta
 
-from tramo import civil, leaving, reports, signs, telegram
+from tramo import civil, leaving, reports, risk, signs, telegram
 from tramo.config import Clock, address, at_night, local, spoken_date, spoken_day, spoken_hour
 from tramo.notices import HUSH, REPLAY_LABEL, STATE_TEXT, began_at, board, correction, message, on_screen, silence, since, spoken_way, spot
 from tramo.trips import both, fold
@@ -69,7 +69,8 @@ class Bot:
         for event in shown["events"]:
             hit = [t for t in event["trips"] if t in mine]
             if hit:
-                lines += [f"{STATE_TEXT[event['state']]}: {event['where']}",
+                lines += [f"{event['status_text'] if event['state'] == event['status'] else STATE_TEXT[event['state']]}: {event['where']}",
+                          *([risk.line(event["risk"])] if event["risk"] else []),
                           self.trips.journeys(hit),
                           f"Lo dice {event['source']}: {event['url']}"]
                 for trip in hit if event["status"] == "closed" else ():
@@ -429,7 +430,7 @@ class Bot:
             same = bool(last and last["status"] == notice["status"])
             again = same and (again or last["text"] == notice["text"])
             more = same and not again
-            self._say(chat, message(notice, self.trips, self._mine(chat, crossing), self.replay, events, more, again, since(began_at([notice, *reversed(before)]), now)) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
+            self._say(chat, message(notice, self.trips, self._mine(chat, crossing), self.replay, events, more, again, since(began_at([notice, *reversed(before)]), now), risk.of(self.store, notice, now)) + ("\n\n¿Pasaste por ahí? Cuéntanos cómo está:" if asked else ""),
                       rows(asked, 3) if asked else None, quiet=more and notice["adds"] or again and at_night(now))
             self.store.delivery_result(notice["id"], chat, "sent")
         except telegram.TelegramError as error:

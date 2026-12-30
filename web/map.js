@@ -1,7 +1,7 @@
 // The live map: our own picture of the relief, the roads of the state, the trip on top
 // and the rain that is expected at the hour in which the van is where you left it.
 import * as maplibregl from './vendor/maplibre/maplibre-gl.mjs'
-import { STATE, ago, api, dayWord, dot, duration, el, hour, icon, link, people, put, shortHour, when } from './common.js'
+import { stateOf, ago, api, dayWord, dot, duration, el, hour, icon, link, people, put, shortHour, when } from './common.js'
 import { farRows, farText } from './far.js'
 import { calm, clamp, fit, mix, smooth } from './motion.js'
 import { drawCar, parked } from './car.js'
@@ -345,7 +345,7 @@ export async function createMap({ box, places, room, forecast, onplace, onway, o
     map.setFilter('villages', ['all', ['match', ['get', 'class'], ['village', 'hamlet'], true, false], ['!', ['in', ['get', 'name'], ['literal', [...near, ...places().map(p => p.name)]]]]])
     marks.forEach(m => m.remove())
     marks = [
-      ...board.events.map(e => new maplibregl.Marker({ element: el('div', { class: 'mark' }, el('button', { type: 'button', class: `sign ${e.state}`, 'aria-label': `${STATE[e.state]}: ${heard(e.where)}`, onclick: ev => { ev.stopPropagation(); events.includes(e) ? onsign(e) : tip(centre(e), STATE[e.state], [heard(e.where)], [link(e.url, e.source), `, ${when(e.published_at, board.now)}`]) } }, el('span', {}, icon(e.state, 20)))), anchor: 'center' }).setLngLat(centre(e))),
+      ...board.events.map(e => new maplibregl.Marker({ element: el('div', { class: 'mark' }, el('button', { type: 'button', class: `sign ${e.state}`, 'aria-label': `${stateOf(e)}: ${heard(e.where)}`, onclick: ev => { ev.stopPropagation(); events.includes(e) ? onsign(e) : tip(centre(e), stateOf(e), [heard(e.where)], [link(e.url, e.source), `, ${when(e.published_at, board.now)}`]) } }, el('span', {}, icon(e.state, 20)))), anchor: 'center' }).setLngLat(centre(e))),
       ...board.reports.map(r => new maplibregl.Marker({ element: el('button', { type: 'button', class: 'told', 'aria-label': t`No oficial: ${heard(r.text)}, cerca de ${r.near}`, onclick: ev => { ev.stopPropagation(); tip(r.point, heard(r.text), [t`Cerca de ${r.near}. ${r.people === 1 ? t`Lo cuenta una persona` : t`Lo cuentan ${people(r.people)}`}, ${ago(r.at, board.now)}.`], [t`No es oficial.`]) } }, icon('said', 17)), offset: [-24, -10] }).setLngLat(r.point)),
       // The other ways can be taken from here
       ...trip.ways.filter(w => w !== way).map(w => new maplibregl.Marker({ element: el('button', { type: 'button', class: `route ${w.kind}`, 'aria-label': t`Ir ${nameInside(w.name)}, ${duration(w.minutes)}`, onclick: ev => { ev.stopPropagation(); onway(w) } }, w.kind === 'detour' || w.state === 'none' ? icon('sign', 16) : icon(w.state, 16), duration(w.minutes)) }).setLngLat(apart(w)[0])),

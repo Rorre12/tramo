@@ -1,5 +1,5 @@
 // Where to: the notices first, then your trips, and all the destinations by region or by name.
-import { STATE, ago, dayWord, duration, el, icon, inside, put, shape, shortHour, startOf, wayBack } from './common.js'
+import { STATE, stateOf, ago, dayWord, duration, el, icon, inside, put, shape, shortHour, startOf, wayBack } from './common.js'
 import { calm, sheet } from './motion.js'
 import { find, prepare } from './search.js'
 import { speakButton } from './settings.js'
@@ -76,7 +76,7 @@ export function createPicker({ dialog, wide, store, onpick, onmap, onstart }) {
   function row(p, { extra } = {}) {
     const level = rainOf(p.id), mark = board.trips[p.id], event = mark && board.events.find(e => mark.events.includes(e.event) && e.state === mark.state)
     const text = !mark ? level ? t`${RAIN[level]} en el camino` : level === 0 ? t`Sin avisos ni lluvia` : t`Sin avisos`
-      : mark.state === 'closed' ? `${STATE.closed}. ${otherWay(mark.detour)}` : mark.state === 'open' ? `${STATE.open}, ${ago(event.published_at, board.now)}` : STATE[mark.state]
+      : mark.state === 'closed' ? `${STATE.closed}. ${otherWay(mark.detour)}` : mark.state === 'open' ? `${STATE.open}, ${ago(event.published_at, board.now)}` : event ? stateOf(event) : STATE[mark.state]
     const name = !mark ? level ? 'drizzle' : null : mark.state === 'closed' ? mark.detour ? 'sign' : 'no_way' : mark.state
     return el('li', {}, el('button', { type: 'button', class: 'place', 'aria-current': p.id === current ? 'true' : null, onclick: () => pick(p.id) }, view(p, level),
       el('span', {}, el('b', {}, p.name), el('small', { class: mark?.state ?? `rain-${level || 0}` }, name && icon(name, 15), text)), el('span', { class: 'far' }, duration(p.minutes), el('small', {}, `${p.km} km`))), extra)
@@ -93,7 +93,7 @@ export function createPicker({ dialog, wide, store, onpick, onmap, onstart }) {
     const least = Math.max(3, events.filter(e => e.state === 'closed').length), some = shownAll ? events : events.slice(0, least)
     return group(t`Avisos ahora`, ...some.map(e => {
       const trips = e.trips.map(id => by.get(id)).filter(Boolean).sort((a, b) => b.people - a.people)
-      return el('details', { class: `event ${e.state}`, open: events.length === 1 }, el('summary', {}, el('span', { class: 'badge' }, icon(e.state, 20)), el('span', {}, el('b', {}, STATE[e.state]), el('small', {}, `${heard(e.where)}. ${trips.length === 1 ? t`Afecta el viaje a ${trips[0].name}` : trips.length ? t`Afecta ${trips.length} viajes` : t`No toca los viajes desde ${start.name}`}`)), icon('down', 20)), rows(trips.slice(0, 12)), trips.length > 12 ? el('p', { class: 'soft' }, t`Y ${trips.length - 12} más. Búscalos por nombre.`) : null)
+      return el('details', { class: `event ${e.state}`, open: events.length === 1 }, el('summary', {}, el('span', { class: 'badge' }, icon(e.state, 20)), el('span', {}, el('b', {}, stateOf(e)), el('small', {}, `${heard(e.where)}. ${trips.length === 1 ? t`Afecta el viaje a ${trips[0].name}` : trips.length ? t`Afecta ${trips.length} viajes` : t`No toca los viajes desde ${start.name}`}`)), icon('down', 20)), rows(trips.slice(0, 12)), trips.length > 12 ? el('p', { class: 'soft' }, t`Y ${trips.length - 12} más. Búscalos por nombre.`) : null)
     }), events.length > some.length ? el('button', { type: 'button', class: 'more', onclick: () => { shownAll = true; full() } }, t`Ver los ${events.length} avisos`) : null)
   }
   function mine() {

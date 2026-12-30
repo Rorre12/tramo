@@ -46,8 +46,9 @@ CREATE TABLE IF NOT EXISTS readings (
 
 # voices: who says it. auto: nobody reviewed it. working: people are clearing the road. vague: only the stretch is known.
 # near: how the place is called. placed: who gave the exact one. notes: what else whoever goes there has to know, and who
-# says it. adds: it only completes the notice before, which came out at `since`
-EXTRA = ("voices", "auto", "working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since")
+# says it. adds: it only completes the notice before, which came out at `since`. kinds: the cause, more exactly. flow: how
+# cars go by when it is not in one lane
+EXTRA = ("voices", "auto", "working", "vague", "causes", "sites", "codes", "near", "placed", "notes", "adds", "since", "kinds", "flow")
 
 
 class Store:
@@ -82,7 +83,7 @@ class Store:
 
     def _notices(self, sql, *values):
         """Each one with its `voices`, the media that say it, and `auto`, whether nobody reviewed it."""
-        return [{"voices": [], "auto": False, "working": False, "vague": False, "causes": [], "sites": [], "codes": [], "near": "", "placed": "", "notes": [], "adds": False, "since": None, **json.loads(row.pop("extra")), **row}
+        return [{"voices": [], "auto": False, "working": False, "vague": False, "causes": [], "sites": [], "codes": [], "near": "", "placed": "", "notes": [], "adds": False, "since": None, "kinds": [], "flow": "", **json.loads(row.pop("extra")), **row}
                 for row in self._read(sql, *values)]
 
     def add_notice(self, notice, event=None):
@@ -205,6 +206,12 @@ class Store:
         """The ones that say something about a road."""
         return [{**row, "claims": json.loads(row["claims"]), "marks": json.loads(row["marks"])}
                 for row in self._read("SELECT * FROM articles WHERE at > ? AND claims != '[]' ORDER BY at", since)]
+
+    def evidence(self, event, since):
+        """What every source said of a case: [(outlet, claim), ...]"""
+        return [(row["outlet"], json.loads(row["claims"])[row["number"]]) for row in self._read(
+            "SELECT a.outlet, a.claims, s.number FROM settled s JOIN articles a ON a.key = s.article JOIN notices n ON n.id = s.notice "
+            "WHERE n.event = ? AND a.at > ? ORDER BY a.at", event, since)]
 
     def drop_articles(self, before):
         self._write("DELETE FROM articles WHERE at <= ?", before)

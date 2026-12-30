@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from datetime import date, timedelta
 from functools import lru_cache
 
+from tramo import cause as causing
 from tramo.civil import NOT_A_TOWN, ORIGIN, flat, seats
 from tramo.config import local
 from tramo.kilometre import find_kms, metres_between
@@ -61,7 +62,7 @@ SOLVED = re.compile(rf"(?:\b(?:retir(?:o|aron|ada|ado|adas|ados)|removi(?:o|eron
                     r"(?<!una vez )\bconclu(?:yo|yeron|imos|idos|idas|ir)\b[^.;]{0,40}\b(?:trabajos|labores|maniobras|retiro|limpieza)\b(?:[^.;]{0,160}\bobstru\w+ (?:\w+ )?(?:un|medio) carril\b)?")
 # Someone is working on it: it does not say how the road is, but it is news for whoever waits
 WORKING = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|iniciaron|trabajos|labores|maniobras|maquinaria|a la espera de)\b[^.;]{0,90}\b(?:retir(?:o|ar|an|ando)|remocion|remover|"
-                     r"limpieza|liberar|liberacion|despejar|restablecer|rehabilitar|rehabilitacion|reparacion|acondicionamiento|trasiego)\b|\bmaquinaria\b[^.;]{0,50}\b(?:traslad|trabaj|permanec|labor)")
+                     r"limpieza|liberar|liberacion|despejar|restablecer|rehabilitar|rehabilitacion|reparacion|acondicionamiento|trasiego|sofocar|extinguir|(?:combate|control)[^.;]{0,20} (?:del?|al) (?:incendio|fuego|siniestro))\b|\bmaquinaria\b[^.;]{0,50}\b(?:traslad|trabaj|permanec|labor)")
 NOW = re.compile(r"\b(?:realizan?|se realizaran|continuan?|mantienen?|trabajan?|laboran?|retiran?|atienden?|permanecen?|se encuentran?|se reporta|se registran?)\b")
 # What whoever goes there has to know, besides that it is closed: nobody crosses on foot either, more of the hill can
 # come down or still does, the cleaning has not started or already has one lane ready, who will go by first and when
@@ -74,6 +75,8 @@ NOTES = {
     "opens": re.compile(r"\b(?:(?:se )?(?:preve[n]?|espera[n]?|estima[n]?)|programad[oa]|reabrir(?:a|an)|se abrira|abriran|quedara abiert[oa]|sera (?:reabiert|abiert)[oa]|se restablecera)\b[^.;]{0,90}"),
     "falling": re.compile(r"\b(?:tem(?:e|en|er|or|ia|ian)|riesgos?|peligro|posib\w+|podri?an?|puede[n]?|pudier\w+|amenaz\w+|persist\w+|siguen?|continuan?|aun|todavia)\b[^.;]{0,60}"
                           r"\b(?:nuevos?|nuevas|otr[oa]s?|mas)\b[^.;]{0,25}\b(?:derrumb|desprend|desliz|desgaj|deslav|caidas? de|rocas|piedras)"),
+    "out": re.compile(r"\b(?:sofoc|extingu|liquid|apag)(?:o|aron|io|ieron|ad[oa]|id[oa])\b[^.;]{0,60}\b(?:incendio|fuego|llamas|siniestro)\b|\b(?:incendio|fuego|siniestro)\b[^.;]{0,80}\b(?:sofocado|extinguido|liquidado|apagado)\b|"
+                      r"\blogr\w+ (?:\w+ ){0,3}?(?:sofocar|extinguir|apagar)\b|\bliquidacion total\b|\b100 ?% de control"),
     "later": re.compile(r"\b(?:programad[oa]s?|(?:inici|comenz|empez|realiz|reanud|retom|continu)ar(?:a|an|ia|ian))\b[^.;]{0,60}\b(?:primeras? horas?|al? amanecer|manana temprano|dia siguiente)\b(?: (?:de |del )?(?:hoy|manana|dia siguiente))?"),
 }
 OPENING = re.compile(rf"\b(?:reabr|reapertura|abrir|abiert|apertura|restablec|liber|reanud)\w*")
@@ -85,7 +88,8 @@ CAUSES = {
     "tree": r"\barbol(?:es)?\b(?: \w+)? (?:caid|colaps|derrib|desgaj)|\bcaida de (?:\w+ ){0,3}arbol|\barbol(?:es)?\b[^.;]{0,30}\bobstru",
     "flood": r"inund|encharc|anega|desbord|crecida",
     "crash": r"choque|chocar|accidente|volca|volco|colision|percance|siniestr|salida del camino|atropell",
-    "spill": r"derrame|\bpipa\b|incendi|autotanque",
+    "fire": r"(?<!contra )(?<!sin )incendi(?!os)|\ben llamas\b|\bquema de (?:pastizal|maleza)",
+    "spill": r"derrame|autotanque|\bpipa\b(?= (?:de (?:combustible|gas|diesel|doble)|con |carga|volca|siniestra|accidenta|que ))|(?:volca\w+|volco|accidente|percance) (?:de |a )?(?:una |la )pipa\b",
     "protest": r"\bbloqueos\b|\b(?:un|el|del|este) bloqueo\b|\bbloqueo carretero|bloquean|bloquearon|manifesta|manifiest|protest|planton|normalistas|\bcnte\b|magisteri",
     "works": r"\bobras?\b|mantenimiento|rehabilitacion",
 }
@@ -187,12 +191,17 @@ HEADING = 6        # words: a line this short above the place is about it
 FIRST = 3          # sentences, with the headline: after them a short line is not a heading
 QUIET = 2          # sentences without a place after which a state is not of the last one, and if the text only has one place
 QUIET_ALONE = 5
-VERSION = 2        # of what this file understands: with a new one, what was read of the last days is read again
+VERSION = 3        # of what this file understands: with a new one, what was read of the last days is read again
 STALE = 3          # days: what a text says of an older day is a memory
 LOCAL_KM = 70      # every small road starts at 0, and the map does not have the posts of all: up to here a kilometre alone does not tell which one
 AROUND_M = 45000   # between a kilometre and the town that is named with it
 TOWARDS = .75      # a road goes to a place if it covers at least a quarter of the distance
 PAST_END = 2       # kilometres after the last post that is known of a road
+
+
+# How cars go by when there is a way to pass, but not a free one: a lane, by moments, in turns. Without words for it, ""
+FLOWS = (("lane", re.compile(r"\bcarril\b|\bmedia calzada")), ("stop_go", re.compile(r"\bintermiten")), ("turns", re.compile(r"\balternad")),
+         ("partial", re.compile(r"\bparcial|\bpaso (?:\w+ ){0,2}?(?:limitado|provisional|controlado)")))
 
 
 def lower(text):
@@ -710,6 +719,8 @@ def notes(text, at):
     text, found = lower(text), []
     for kind, words in NOTES.items():
         for said in words.finditer(text):
+            if kind == "out" and (NOT_YET.search(text[:said.start()]) or re.search(r"\b(?:no|falta|sin)\b", said[0])):
+                continue
             if kind == "foot" and ONLY.search(said[0]) or kind == "falling" and NOT_FEARED.search(text[:said.start()]):
                 continue
             if kind == "opens":  # the day that somebody gives, only if it is still to come
@@ -862,14 +873,21 @@ def read(title, body, at, trips):
             claim["working"] = False  # the machines are there and wait for the light
         if natural and "protest" in claim["causes"]:  # "el bloqueo de la carretera ocurrió..." and it was a rock
             claim["causes"] = [c for c in claim["causes"] if c != "protest"] or natural[:1]
+        plain = lower(claim["text"] if several else whole)
+        if "crash" in claim["causes"] and "fire" in claim["causes"] and not re.search(CAUSES["crash"].pattern.replace("|siniestr", ""), plain):
+            claim["causes"].remove("crash")  # "el siniestro" was the fire
+        claim["kinds"] = causing.kinds_of(plain, claim["causes"])
+        claim["flow"] = next((flow for flow, words in FLOWS if words.search(lower(claim["text"]))), "") if claim["status"] == "one_lane" else ""
         near = next((s for s in claim["sites"] if not any(s in ends for ends in claim["ends"])), None)  # not the end of a road
         claim["near"] = spelled(near, claim["text"]) if near else ""
         if not claim["status"] and claim["working"] and (claim["still"] or claim["causes"]):
             claim["status"] = "caution"  # it says that they work there, and not how the road is
+        if not claim["status"] and "fire" in claim["causes"] and any(note["kind"] == "out" for note in claim["notes"]):
+            claim["status"] = "caution"  # the fire is out: whoever has its notice wants to know it
         if not claim["status"] or claim["status"] in ("closed", "caution") and not claim["firm"] and any(_about(told, claim, claims, world) for told in over):
             continue  # the text tells it as something that is over
         claim = locate(claim, world)
         if claim["how"]:
-            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working", "notes", "near")} |
+            found.append({k: claim[k] for k in ("status", "causes", "road", "kms", "sites", "codes", "pieces", "how", "day", "text", "working", "notes", "near", "kinds", "flow")} |
                          {"who": claim["who"] or everyone, "as_of": claim["day"] if not claim["firm"] and claim["day"] and claim["day"] < today.isoformat() else None})
     return found

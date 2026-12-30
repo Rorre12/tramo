@@ -1,6 +1,6 @@
 // A trip to pass on: a picture that says what happened, who says it and until when, and a code to see it live.
 // It never says "open" nor "no notices": a picture goes from chat to chat for days, and that would grow old badly.
-import { STATE, dot, duration, hour, number, shortDay, startName, when } from './common.js'
+import { stateOf, dot, duration, hour, number, shortDay, startName, when } from './common.js'
 import { qr, squares } from './qr.js'
 import { css, tones } from './sky.js'
 import { sunAt } from './way.js'
@@ -20,7 +20,7 @@ const still = event => event.state === 'open' ? '' : event.expired ? t`Nadie ha 
 export function shareText({ board, trip, event }) {
   const link = addressOf(board, trip)
   if (!event) return t`De ${startName(trip)} a ${trip.name}: míralo antes de salir. ${link}`
-  return t`${STATE[event.state]}: ${heard(event.where)}. Lo dice ${heard(event.source)}, ${dot(when(event.published_at, board.now))} ${still(event)} Míralo al momento: ${link}`
+  return t`${stateOf(event)}: ${heard(event.where)}. Lo dice ${heard(event.source)}, ${dot(when(event.published_at, board.now))} ${still(event)} Míralo al momento: ${link}`
 }
 export const leavingText = ({ board, trip, way, leaving }) =>
   t`Salgo de ${startName(trip)} a ${trip.name} a las ${hour(leaving)} Si no hay contratiempos llego cerca de las ${hour(leaving + way.minutes * 60)} Mi camino: ${addressOf(board, trip)}`
@@ -61,7 +61,7 @@ export async function drawCard(canvas, { board, trip, way, leaving, event }) {
   while (pen.measureText(trip.name).width > W - SIDE * 2 && size > 62) pen.font = `700 ${size -= 4}px ${FONT}`
   y = write(trip.name, SIDE, y - 4, size, 700) + 26
   if (event) {
-    const [paper, ink] = LOOK[event.state] ?? ['#ffb429', '#10302f'], words = STATE[event.state]
+    const [paper, ink] = LOOK[event.state] ?? ['#ffb429', '#10302f'], words = stateOf(event)
     pen.font = `700 58px ${FONT}`
     const wide = Math.min(W - SIDE * 2, pen.measureText(words).width + 76)
     pen.fillStyle = paper; pen.beginPath(); pen.roundRect(SIDE, y, wide, 104, 52); pen.fill()

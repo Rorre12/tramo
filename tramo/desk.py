@@ -11,29 +11,26 @@ import logging
 import threading
 from collections import Counter
 
-from tramo import civil, claims, instagram, same, signs
+from tramo import cause, civil, claims, instagram, same, signs
 from tramo.config import local
-from tramo.notices import HOUR, SEVERITY, STATUSES, Rejected, check, on_screen, quoting, spot
+from tramo.notices import HOUR, SEVERITY, Rejected, called, check, on_screen, quoting, spot, title
 from tramo.press import OUTLETS
 from tramo.trips import UnknownPlace
 
 log = logging.getLogger("tramo.desk")
 OFFICIAL = dict.fromkeys(("pc", instagram.OUTLET), "Protección Civil Chiapas")  # what the readers bring from the authorities themselves
-LASTS = 12             # hours that a notice without a time limit is good for
 HUNT = 4 * HOUR        # how long a closure that one more voice would confirm makes Tramo read more often
 RENEW = 6 * HOUR       # with less than this left, new voices that say the same make it last longer
 AGAIN = HOUR           # Civil Protection says the same again after this: the notice is as new as its last word
 LOOK = 600             # seconds after which everything is thought again, although nobody said anything new
 MOST = 4               # voices that a notice names: the line has to fit in a phone
-BECAUSE = {"slide": "un derrumbe", "sink": "un hundimiento", "flood": "una inundación", "crash": "un accidente",
-           "tree": "un árbol caído", "spill": "un derrame o un incendio", "protest": "un bloqueo", "works": "obras"}
 WHY = {"no exact place": "Ninguna dice el lugar exacto.",
        "one place": "Solo una fuente dice el lugar exacto.", "they do not agree": "Las fuentes no dicen lo mismo del paso.",
        "withdrawn": "Ahí retiraste un aviso hace poco.", "off": "La publicación automática está apagada."}
 
 
 # What a notice adds, in the order in which it is told, and what each one leaves without sense
-ORDER = {"lane": ("foot", "later"), "foot": (), "rocks": ("falling",), "falling": (), "later": (), "light": (), "opens": ()}
+ORDER = {"lane": ("foot", "later"), "foot": (), "rocks": ("falling",), "falling": (), "later": (), "light": (), "opens": (), "out": ()}
 
 
 def and_list(words):
@@ -45,7 +42,7 @@ def phrase(note):
     day = "day" in note and "{2} de {1}".format(*(int(n) if i != 1 else claims.MONTHS[int(n) - 1] for i, n in enumerate(note["day"].split("-"))))
     return {"foot": "no se puede cruzar ni a pie", "falling": "puede caer más material", "rocks": "sigue cayendo material", "lane": "ya limpiaron un carril",
             "light": f"primero pasarían autos y camionetas{', si el clima lo permite' if note.get('weather') else ''}",
-            "later": f"la limpieza empezaría el {day} temprano", "opens": f"esperan abrir el {day}"}[note["kind"]]
+            "later": f"la limpieza empezaría el {day} temprano", "opens": f"esperan abrir el {day}", "out": "ya apagaron el incendio"}[note["kind"]]
 
 
 def added(notes, main=()):
@@ -66,12 +63,24 @@ def added(notes, main=()):
     return [f"{line[0].upper()}{line[1:]}." for line in lines]
 
 
-def told(status, voices, causes=(), working=False, vague=False, place_by=None, near="", notes=()):
+def exactly(voices):
+    """The cause as closely as it is known: what the authority says and, of what it does not, what most of the media say."""
+    counted = Counter(kind for v in voices for kind in v.get("kinds") or ())
+    official = [kind for v in voices if v["official"] for kind in v.get("kinds") or ()]
+    found = []
+    for kind in dict.fromkeys(official + [kind for kind, _ in counted.most_common()]):
+        if kind == "smoke" or not cause.exact(cause.KINDS[kind][0], found):
+            found.append(kind)
+    return found
+
+
+def told(status, voices, causes=(), working=False, vague=False, place_by=None, near="", notes=(), kinds=(), flow=""):
     """What a notice made of several sources says, with our own words: 'Cierre total por un derrumbe, según ...'"""
     counted = Counter(cause for v in voices for cause in v["causes"] if not causes or cause in causes)
-    cause = max(counted, key=counted.get, default=None) or next(iter(causes), None)
-    because = f" por {BECAUSE[cause]}" if cause and status != "open" else ""
-    start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, STATUSES[status])
+    # Of a crash with a tanker, the tanker is what matters
+    main = max(counted, key=lambda c: (counted[c], c == "spill" and "tanker" in (kinds or exactly(voices))), default=None) or next(iter(causes), None)
+    because = f" por {cause.because(main, kinds or exactly(voices))}" if main and status != "open" else ""
+    start = {"open": "Volvió a haber paso", "caution": "Hay daños en el camino"}.get(status, title(status, flow))
     said = [{**v, "who": []} for v in voices] if any(v["official"] for v in voices) else voices  # it does not quote itself
     by = f", cerca de {near}" if near and vague and status != "open" else ""
     return " ".join([f"{start}{because}{by}, según {quoting(said, True)}."] + ["Ya trabajan en el lugar."] * bool(working and status != "open" and not any(n["kind"] == "lane" for n in notes))
@@ -252,6 +261,8 @@ class Desk:
         case, sure = same.follows(voice, self.cases(), world)
         if case and voice["at"] <= case["at"] and case["source"] == "pc":  # it was already told with something newer
             self.store.settle(key, notice=case["id"])
+            if case["auto"] and self.alone and case["url"] == voice["url"] and voice["at"] == case["at"] and status == case["status"]:
+                self._correct(case, voice, now)
             return None
         if case and not sure and status == "open":  # two closures on that road, and it does not say which one ended
             return self._wait(voice, "ask", None, case["event"], now)
@@ -261,7 +272,7 @@ class Desk:
             exact = same.complete(voice, (), same.model(), world)[0] if voice["how"] in same.EXACT else None
             new_cause = status != "open" and same.another(voice["causes"], case["causes"])
             better = {"place": exact, "vague": False} if exact and case["vague"] else {}
-            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and not self._news(case, [voice], now) and (voice["at"] - case["at"] < AGAIN or status == "open"):
+            if status == case["status"] and not new_cause and not better and voice["working"] == case["working"] and voice.get("flow", "") in ("", case["flow"]) and not self._news(case, [voice], now) and (voice["at"] - case["at"] < AGAIN or status == "open"):
                 self.store.settle(key, notice=case["id"])
                 return None
             if not self.alone:
@@ -299,17 +310,19 @@ class Desk:
             self.store.close_draft(waiting["id"])
         return "publish", notice
 
-    def _save(self, voice, now, place, status, at, vague=False, place_by=None, event=None, voices=(), causes=None, sites=None, codes=None, working=None, near=None, notes=()):
+    def _save(self, voice, now, place, status, at, vague=False, place_by=None, event=None, voices=(), causes=None, sites=None, codes=None, working=None, near=None, notes=(), kinds=(), flow=""):
         """A notice with what Civil Protection says."""
         working = voice["working"] if working is None else working
         said = [{key: v[key] for key in ("name", "url", "at", "who")} for v in ([voice] if voice.get("official") else []) + ([place_by] if place_by else [])]
         everyone = list({v["name"]: v for v in (*voices, *said)}.values())[:MOST]
         near = near or voice.get("near", "")
         notes = self._notes(notes, [voice], working, now) if status != "open" else []
-        text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"], near, notes)
-        return self.store.add_notice(check({**place, "status": status, "hours": LASTS, "text": text, "source": "pc", "url": voice["url"], "published_at": min(at, now), "auto": True,
+        flow, about = voice.get("flow") or flow, causes or voice["causes"]
+        kinds = exactly([{**voice, "official": True}, {"official": False, "kinds": kinds}])
+        text = told(status, [{**voice, "official": True, "name": OFFICIAL["pc"], "who": []}], causes or (), working, vague, place_by and place_by["name"], near, notes, kinds, flow)
+        return self.store.add_notice(check({**place, "status": status, "hours": cause.lasts(status, about, notes), "text": text, "source": "pc", "kinds": kinds, "flow": flow, "url": voice["url"], "published_at": min(at, now), "auto": True,
                                             "voices": everyone if len(everyone) > 1 else [], "vague": vague, "working": working and status != "open", "near": near, "notes": notes, "placed": place_by and place_by["name"],
-                                            "causes": causes or voice["causes"], "sites": sites or voice["sites"], "codes": codes or voice["codes"]}, self.trips, now), event)
+                                            "causes": about, "sites": sites or voice["sites"], "codes": codes or voice["codes"]}, self.trips, now), event)
 
     def _change(self, case, voice, now, status=None, at=None, place=None, vague=None, place_by=None):
         """The next notice of a case: what the post says, and what was already known of the rest."""
@@ -319,7 +332,8 @@ class Desk:
                           case["vague"] if vague is None else vague, place_by, case["event"], [{"name": OFFICIAL["pc"], "url": voice["url"], "at": at, "who": []}] + backing,
                           list(voice["causes"]) if not case["causes"] or same.another(voice["causes"], case["causes"]) else case["causes"],
                           list(dict.fromkeys((*case["sites"], *voice["sites"]))), list(dict.fromkeys((*case["codes"], *voice["codes"]))),
-                          near=case["near"], notes=case["notes"] if status in (None, case["status"]) else ())
+                          near=case["near"], notes=case["notes"] if status in (None, case["status"]) else (),
+                          kinds=() if same.another(voice["causes"], case["causes"]) else case["kinds"], flow=case["flow"] if status in (None, case["status"]) else "")
 
     def _news(self, case, voices, now):
         """What some voices say for whoever goes there that the case does not have yet."""
@@ -352,9 +366,15 @@ class Desk:
         case = {**case, **new}
         said = [{**v, "official": False, "causes": case["causes"]} for v in case["voices"]] if case["source"] == "press" else \
             [{"name": OFFICIAL["pc"], "official": True, "who": [], "causes": case["causes"]}]
-        text = told(case["status"], said, case["causes"], case["working"], case["vague"], case["placed"], case["near"], case["notes"])
-        return self.store.add_notice(check({**case, "text": text, "hours": LASTS, "published_at": case["at"], "adds": True,
+        text = told(case["status"], said, case["causes"], case["working"], case["vague"], case["placed"], case["near"], case["notes"], case["kinds"], case["flow"])
+        return self.store.add_notice(check({**case, "text": text, "hours": cause.lasts(case["status"], case["causes"], case["notes"]), "published_at": case["at"], "adds": True,
                                             "since": case["since"] or case["confirmed_at"]}, self.trips, now), case["event"])
+
+    def _correct(self, case, voice, now):
+        """The same post, understood better than the first time. The page says it, and nobody is told twice."""
+        kinds, flow = exactly([{**voice, "official": True}, {"official": False, "kinds": case["kinds"]}]), voice.get("flow") or case["flow"]
+        if voice["causes"] and (voice["causes"], kinds, flow) != (case["causes"], case["kinds"], case["flow"]):
+            self._complete(case, now, causes=voice["causes"], kinds=kinds, flow=flow, working=voice["working"] or case["working"])
 
     def _name(self, voice):
         return "press:%s#%d" % voice["key"]
@@ -364,13 +384,13 @@ class Desk:
         name = self._name(voice)
         if self.store.has_draft(name):
             return None
-        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": voice["status"], "hours": LASTS, "event": event,
-                "text": told(voice["status"], [voice], working=voice["working"]), "voices": []}
+        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": voice["status"], "hours": cause.lasts(voice["status"], voice["causes"]), "event": event, "flow": voice.get("flow", ""), "kinds": voice.get("kinds", []),
+                "text": told(voice["status"], [voice], working=voice["working"], flow=voice.get("flow", "")), "voices": []}
         where = self.trips.where(*spot(form)) if place else self._around([voice])
-        title = f"{STATUSES[voice['status']]}: {where}"
-        if any(d["source"] == "pc" and d["title"] == title and voice["at"] - d["published_at"] < HUNT for d in self.store.open_drafts()):
+        name_of = f"{called(form)}: {where}"
+        if any(d["source"] == "pc" and d["title"] == name_of and voice["at"] - d["published_at"] < HUNT for d in self.store.open_drafts()):
             return None  # it is the same news again
-        draft = self.store.add_draft(name, "pc", voice["url"], title, f"{form['text']} {doubt(why, [voice], voice['status'])}", min(voice["at"], now), form)
+        draft = self.store.add_draft(name, "pc", voice["url"], name_of, f"{form['text']} {doubt(why, [voice], voice['status'])}", min(voice["at"], now), form)
         return "note" if why == "few" and voice["status"] == "one_lane" else what, draft
 
     # What the media say
@@ -425,12 +445,14 @@ class Desk:
 
     def _confirm(self, case, event, now):
         """The media that say the same as a notice are named in it, and what they add completes it."""
-        same_state = [v for v in event["all"] if v["status"] == case["status"]]
+        same_state = [v for v in event["all"] if v["status"] == case["status"] or any(n["kind"] == "out" for n in v.get("notes") or ())]
         voices, news = self._with(case, same_state), self._news(case, same_state, now)
+        kinds = exactly([{"official": True, "kinds": case["kinds"]}, *({**v, "official": False} for v in same_state if set(v["causes"]) & set(case["causes"]))])
+        closer = any(cause.because(c, kinds) != cause.because(c, case["kinds"]) for c in case["causes"][:1])  # the media know what fell or what burned
         working = case["working"] or any(v["working"] for v in same_state)
-        if self.alone and case["auto"] and case["expires_at"] > now and (news or working and not case["working"]):
+        if self.alone and case["auto"] and case["expires_at"] > now and (news or closer or working and not case["working"]):
             notes = self._notes(case["notes"], same_state, working, now)
-            return "complete" if news else "renew", self._complete(case, now, voices=voices, notes=notes, working=working)
+            return "complete" if news or closer else "renew", self._complete(case, now, voices=voices, notes=notes, working=working, kinds=kinds)
         if len(voices) > max(1, len(case["voices"])):
             self.store.back(case["id"], voices)
             if len(case["voices"]) < 2:  # from the second one on, it is one more
@@ -471,9 +493,11 @@ class Desk:
         vague = bool(case and case["vague"] and place and place["km_to"] == case["km_to"])
         same_state, working = case if case and case["status"] == event["status"] else {"notes": [], "working": False}, any(v["working"] for v in event["voices"])
         notes = self._notes(same_state["notes"], event["voices"], working, now) if event["status"] != "open" else []
+        flow = next((v["flow"] for v in event["voices"] if v.get("flow")), case["flow"] if case and case["status"] == event["status"] else "")
+        kinds = exactly(event["voices"] + ([{"official": False, "kinds": case["kinds"]}] if case else []))
         near = case["near"] if case else next((v["near"] for v in event["voices"] if v.get("near")), "")
-        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": LASTS,
-                "text": told(event["status"], event["voices"], known["causes"], working, vague, near=near, notes=notes),
+        form = {**(place or {"section": None, "km_from": None, "km_to": None}), "status": event["status"], "hours": cause.lasts(event["status"], known["causes"], notes), "kinds": kinds, "flow": flow,
+                "text": told(event["status"], event["voices"], known["causes"], working, vague, near=near, notes=notes, kinds=kinds, flow=flow),
                 "event": case["event"] if case else None, "voices": [{key: v[key] for key in ("name", "url", "at", "who")} for v in event["voices"]]}
         official = next((v for v in event["voices"] if v["official"]), None)
         first = official or max(event["voices"], key=lambda v: (bool(v["who"]), v["at"]))
@@ -485,7 +509,7 @@ class Desk:
             if waiting:
                 self.store.close_draft(waiting)
             return "renew" if event["do"] == "wait" else "publish", notice
-        title = f"{STATUSES[event['status']]}: {self.trips.where(*spot(form)) if place else self._around(event['voices'])}"
+        name = f"{called(form)}: {self.trips.where(*spot(form)) if place else self._around(event['voices'])}"
         body = f"{form['text']} {doubt(why, event['voices'], event['status'])}"
         # Only what depends on a person interrupts one: that somebody withdrew it, or the switch
         form["told"] = why in ("withdrawn", "off")
@@ -495,9 +519,9 @@ class Desk:
             if not draft["open"]:
                 return None
             asked, form["told"] = draft["suggestion"].get("told"), form["told"] or draft["suggestion"].get("told", False)
-            self.store.change_draft(waiting, title, body, at, form)  # it already waits: only what it says changes
+            self.store.change_draft(waiting, name, body, at, form)  # it already waits: only what it says changes
             return ("ask", self.store.draft(waiting)) if form["told"] and not asked else None
-        draft = self.store.add_draft("press:%s#%d" % min(keys), "pc" if official else "press", first["url"], title, body, at, form)
+        draft = self.store.add_draft("press:%s#%d" % min(keys), "pc" if official else "press", first["url"], name, body, at, form)
         self.store.settle(keys, draft=draft["id"])
         return "ask" if form["told"] else "note", draft
 

@@ -18,6 +18,7 @@ export const EN = {
   // How the road is
   'Cierre total': 'Fully closed',
   'Paso en un carril': 'One lane open',
+  'Paso intermitente': 'Stop-and-go traffic', 'Paso alternado': 'Cars take turns', 'Paso parcial': 'Partly open',
   'Precaución': 'Drive with care',
   'Aviso vencido, sin confirmar': 'Expired notice, not confirmed',
   'Reabierta': 'Open again',
@@ -97,7 +98,10 @@ export const EN = {
 
   // The picture and the messages
   'De {0} a {1}: míralo antes de salir. {2}': 'From {0} to {1}: check it before leaving. {2}',
-  'Nadie ha confirmado que terminó.': 'Nobody has confirmed that it is over.', 'Sin hora de reapertura.': 'No reopening time given.', 'Nadie ha dicho cuándo termina.': 'Nobody has said when it ends.', 'Última noticia {0}': 'Last news {0}',
+  'Nadie ha confirmado que terminó.': 'Nobody has confirmed that it is over.', 'Sin hora de reapertura.': 'No reopening time given.', 'Nadie ha dicho cuándo termina.': 'Nobody has said when it ends.', 'Así estaba {0} Puede que ya haya terminado.': 'It was like this {0} It may be over by now.',
+  'Según {0}.': 'According to {0}.',
+  'Tramo suma la causa, si hay paso y los peligros que agregan los medios. Un peligro solo cuenta si lo dice Protección Civil, un medio que cita a una autoridad o dos medios distintos. Riesgo bajo no quiere decir camino seguro.': 'Tramo adds up the cause, whether cars can go by and the dangers that the media add. A danger only counts if it comes from Protección Civil, from an outlet that quotes an authority or from two different outlets. Low risk does not mean a safe road.',
+  'Última noticia {0}': 'Last news {0}',
   'Ve {0}': 'Go {0}', '{0}, el camino de siempre': '{0}, the usual way', 'Evita el cierre. No sabemos cómo está hoy este otro camino.': 'It avoids the closure. We do not know how this other way is today.',
   'No sabemos si el camino de siempre sigue cerrado, ni cómo está este.': 'We do not know if the usual way is still closed, or how this one is.',
   'No hay paso': 'No way through', '{0}, sales {1} Este camino está cerrado.': '{0}, you leave at {1} This way is closed.', 'La carretera está cerrada en este tramo.': 'The road is closed along this stretch.',
@@ -304,10 +308,19 @@ export const EN = {
 const MONTHS = { enero: 'January', febrero: 'February', marzo: 'March', abril: 'April', mayo: 'May', junio: 'June', julio: 'July', agosto: 'August', septiembre: 'September', octubre: 'October', noviembre: 'November', diciembre: 'December' }
 /** What a notice adds: tramo/desk.py, `phrase`. */
 const known = said => said.replace('no se puede cruzar ni a pie', 'nobody can cross, not even on foot').replace('ya limpiaron un carril', 'one lane is already clear').replace('sigue cayendo material', 'rocks keep falling').replace('puede caer más material', 'more of the hill can come down')
-  .replace('primero pasarían autos y camionetas', 'cars and pickups would go first').replace(', si el clima lo permite', ', if the weather allows it').replace('todavía no abren', 'it is not open yet').replace(/(la limpieza empezaría|esperan abrir) el (\d+) de (\p{L}+)( temprano)?/gu, (_, what, day, month, early) => `${what === 'esperan abrir' ? 'they expect to open it' : 'the clearing would start'}${early ? ' early' : ''} on ${MONTHS[month]} ${day}`)
-  .replace(', pero ', ', but ').replace(/ y (?=nobody|more|the clearing|one lane|rocks|cars|they)/, ' and ')
+  .replace('primero pasarían autos y camionetas', 'cars and pickups would go first').replace(', si el clima lo permite', ', if the weather allows it').replace('todavía no abren', 'it is not open yet').replace('ya apagaron el incendio', 'the fire is already out').replace(/(la limpieza empezaría|esperan abrir) el (\d+) de (\p{L}+)( temprano)?/gu, (_, what, day, month, early) => `${what === 'esperan abrir' ? 'they expect to open it' : 'the clearing would start'}${early ? ' early' : ''} on ${MONTHS[month]} ${day}`)
+  .replace(', pero ', ', but ').replace(/ y (?=nobody|more|the clearing|one lane|rocks|cars|they|the fire)/, ' and ')
+/** What happened, tramo/cause.py, as a notice says it. */
+const HAPPENED = { 'un derrumbe': 'a landslide', 'la caída de rocas': 'falling rocks', 'un hundimiento': 'sunken ground', 'un socavón': 'a sinkhole', 'una inundación': 'a flood', 'un encharcamiento': 'standing water', 'un accidente': 'a crash', 'una volcadura': 'a rollover', 'un choque': 'a collision',
+  'un árbol caído': 'a fallen tree', 'un incendio': 'a fire', 'un incendio de pastizal': 'a grass fire', 'un incendio forestal': 'a forest fire', 'el incendio de un vehículo': 'a vehicle fire', 'incendio de un vehículo': 'a vehicle fire', 'un derrame': 'a spill', 'el accidente de una pipa': 'a tanker crash', 'un bloqueo': 'a blockade', obras: 'roadworks' }
+/** And in the list of dangers, tramo/risk.py. */
+const DANGERS = { derrumbe: 'landslide', 'caída de rocas': 'falling rocks', hundimiento: 'sunken ground', 'socavón': 'sinkhole', 'inundación': 'flood', encharcamiento: 'standing water', accidente: 'crash', volcadura: 'rollover', choque: 'collision', 'árbol caído': 'fallen tree', incendio: 'fire', 'incendio de pastizal': 'grass fire',
+  'incendio forestal': 'forest fire', 'vehículo incendiado': 'vehicle on fire', derrame: 'spill', 'pipa accidentada': 'crashed tanker', bloqueo: 'blockade', obras: 'roadworks', 'ya lo apagaron': 'already put out', 'humo en la vía': 'smoke on the road', 'sigue cayendo material': 'rocks keep falling', 'puede caer más material': 'more of the hill can come down',
+  'no se cruza ni a pie': 'nobody can cross, not even on foot', 'no hay paso': 'no way through', 'hay paso en un carril': 'one lane is open', 'hay paso intermitente': 'stop-and-go traffic', 'hay paso alternado': 'cars take turns', 'hay paso parcial': 'partly open' }
 /** What the server says has few forms: tramo/trips.py, desk.py, notices.py, signs.py and reports.py. From the longest to the shortest. */
 export const HEARD = [
+  [/^Riesgo (bajo|medio|alto)$/, (_, level) => ({ bajo: 'Low risk', medio: 'Medium risk', alto: 'High risk' })[level]],
+  [/^\p{Ll}[\p{Ll} ]+$/u, said => DANGERS[said] ?? said],
   // The name of a way
   [/^Por la autopista\b/, 'Via the toll road'], [/^Por la libre\b/, 'Via the free road'], [/^Por el camino directo\b/, 'Via the direct road'],
   [/^Por la federal /, 'Via federal road '], [/^Por la estatal /, 'Via state road '], [/^Por (?=[A-Z0-9ÁÉÍÓÚ])/, 'Via '],
@@ -315,12 +328,12 @@ export const HEARD = [
   [/^Federal (?=\d)/, 'Federal road '], [/^Estatal (?=\d)/, 'State road '], [/^Autopista (?=[A-ZÁÉÍÓÚ])/, 'Toll road '], [/^Calles, en /, 'Streets of '],
   [/(km [\d+]+) a (km [\d+]+)/, '$1 to $2'], [/, entre (.+?) [ye] (.+)$/, ', between $1 and $2'],
   // What a notice made of several sources says
-  [/^Cierre total(?= por |, según|, cerca de )/, 'Fully closed'], [/^Paso en un carril(?= por |, según|, cerca de )/, 'One lane open'], [/^Hay daños en el camino\b/, 'There is damage on the road'], [/^Volvió a haber paso\b/, 'The road is open again'],
-  [/ por un derrumbe, /, ' because of a landslide, '], [/ por un hundimiento, /, ' because the ground sank, '], [/ por una inundación, /, ' because of a flood, '], [/ por un accidente, /, ' because of a crash, '],
-  [/ por un árbol caído, /, ' because of a fallen tree, '], [/ por un derrame o un incendio, /, ' because of a spill or a fire, '], [/ por un bloqueo, /, ' because of a blockade, '], [/ por obras, /, ' because of roadworks, '],
+  [/^Cierre total(?= por |, según|, cerca de )/, 'Fully closed'], [/^Paso en un carril(?= por |, según|, cerca de )/, 'One lane open'], [/^Paso intermitente(?= por |, según|, cerca de )/, 'Stop-and-go traffic'], [/^Paso alternado(?= por |, según|, cerca de )/, 'Cars take turns'], [/^Paso parcial(?= por |, según|, cerca de )/, 'Partly open'], [/^Hay daños en el camino\b/, 'There is damage on the road'], [/^Volvió a haber paso\b/, 'The road is open again'],
+  [/ por (el humo del? )?((?:un|una|el|la|incendio|obras)\b[^,.]*), /, (all, smoke, what) => HAPPENED[what] ? ` because of ${smoke ? 'the smoke of ' : ''}${HAPPENED[what]}, ` : all],
+  [/ por un derrame o un incendio, /, ' because of a spill or a fire, '], // the notices of before 29 December 2026
   [/, cerca de (.+?)(?=, (?:según|according))/, ', near $1'],
   [/ (?!\s)([^.]+?) agrega que ([^.]+)\./g, (_, who, said) => ` ${who} adds that ${known(said)}.`],
-  [/ (No se puede cruzar ni a pie|Ya limpiaron un carril|Sigue cayendo material|Puede caer más material|Primero pasarían autos y camionetas|La limpieza empezaría el|Esperan abrir el)([^.]*)\./g, (_, start, rest) => { const said = known(start[0].toLowerCase() + start.slice(1) + rest); return ` ${said[0].toUpperCase()}${said.slice(1)}.` }],
+  [/ (No se puede cruzar ni a pie|Ya limpiaron un carril|Sigue cayendo material|Puede caer más material|Primero pasarían autos y camionetas|Ya apagaron el incendio|La limpieza empezaría el|Esperan abrir el)([^.]*)\./g, (_, start, rest) => { const said = known(start[0].toLowerCase() + start.slice(1) + rest); return ` ${said[0].toUpperCase()}${said.slice(1)}.` }],
   [/, según (.+?) y (.+?)(?=, que|\.)/, ', according to $1 and $2'], [/, según (?!TomTom)/, ', according to '],
   [/^(\d+) medios\b/, '$1 news outlets'], [/ que citan? a la policía estatal/, ' quoting the state police'], [/ que citan? a la /, ' quoting the '], [/ que citan? a /, ' quoting '],
   [/ Ya trabajan en el lugar\./, ' Crews are already at work there.'], [/ El lugar exacto lo da (.+?)\./, ' The exact place comes from $1.'], [/ Todavía no se sabe el punto exacto\./, ' The exact spot is not known yet.'],

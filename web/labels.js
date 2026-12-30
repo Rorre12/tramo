@@ -1,5 +1,5 @@
 // What is written over the landscape: the towns, the signs of the notices and the card that goes with the van.
-import { STATE, dot, el, hour, icon, number, shortHour } from './common.js'
+import { stateOf, dot, el, hour, icon, number, shortHour } from './common.js'
 import { calm, clamp } from './motion.js'
 import { RAIN, beyond, passing, strength } from './way.js'
 import { heard, t } from './words.js'
@@ -17,7 +17,7 @@ export function createLabels({ box, scene, onsign }) {
       const node = el('div', { class: `stop ${end}`, style: `--n:${i}` }, el('i', {}), el('div', {}, el('b', {}, s.name), time, rain))
       return { node, time, rain, km: s.km, people: s.people, end, i, wide: 0, on: false }
     })
-    signs = events.map(({ event, km }) => ({ km, node: el('button', { type: 'button', class: `sign ${event.state}`, 'aria-label': `${STATE[event.state]}: ${heard(event.where)}`, onclick: () => onsign(event) }, el('span', {}, icon(event.state, 20))) }))
+    signs = events.map(({ event, km }) => ({ km, node: el('button', { type: 'button', class: `sign ${event.state}`, 'aria-label': `${stateOf(event)}: ${heard(event.where)}`, onclick: () => onsign(event) }, el('span', {}, icon(event.state, 20))) }))
     summit.lastChild.textContent = `${number(Math.round(way.top[1] / 10) * 10)} m`
     box.replaceChildren(...stops.map(s => s.node), summit, ...signs.map(s => s.node), card)
     for (const s of stops) { s.wide = s.node.lastChild.offsetWidth; s.tall = s.node.lastChild.offsetHeight + 17 } // with a line for the rain
